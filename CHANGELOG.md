@@ -6,6 +6,10 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-30
+
+First release on PyPI: `pip install jigstore`.
+
 ### Added
 
 - **Table jig** (`jigstore table`): rows or a CSV/JSON file (`"from"`) to Markdown (default),
@@ -46,6 +50,8 @@ All notable changes are listed here. The format follows
 
 ### Changed
 
+- Releases publish to PyPI with Trusted Publishing (no API token), after a GitHub release
+  with signed build provenance.
 - The release workflow uses the `gh` CLI instead of a third-party release action.
 - Renamed the project from agent-tools to Jigstore: package and import name `jigstore`,
   CLI `jigstore`, MCP output folder variable `JIGSTORE_OUT_DIR`.
@@ -58,5 +64,6 @@ All notable changes are listed here. The format follows
 - Chart builder: bar, hbar, line, area, scatter, pie, donut and histogram from a JSON spec
   to SVG or PNG, with a CLI and a Python API.
 
-[Unreleased]: https://github.com/jigstore/jigstore/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/jigstore/jigstore/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/jigstore/jigstore/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jigstore/jigstore/releases/tag/v0.1.0

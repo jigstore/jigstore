@@ -27,9 +27,9 @@ Each tool is a jig in this catalog. The first one is a chart builder.
 ## Install
 
 ```sh
-pip install "git+https://github.com/jigstore/jigstore"
+pip install jigstore
 # PNG output: also install cairosvg, or have rsvg-convert on PATH
-pip install "jigstore[png] @ git+https://github.com/jigstore/jigstore"
+pip install "jigstore[png]"
 ```
 
 No runtime dependencies. Python 3.10+.
@@ -150,7 +150,7 @@ spec format (about 250 tokens each). Nothing is loaded into context until it's u
   "mcpServers": {
     "jigstore": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/jigstore/jigstore", "jigstore", "mcp"],
+      "args": ["jigstore", "mcp"],
       "env": { "JIGSTORE_OUT_DIR": "/path/to/charts" }
     }
   }
