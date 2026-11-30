@@ -1,12 +1,14 @@
 <p>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/wordmark-on-dark.svg">
-    <img alt="jigstore" src="docs/brand/wordmark-on-light.svg" height="56">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/jigstore/jigstore/main/docs/brand/wordmark-on-dark.svg">
+    <img alt="jigstore" src="https://raw.githubusercontent.com/jigstore/jigstore/main/docs/brand/wordmark-on-light.svg" height="56">
   </picture>
 </p>
 
+<!-- mcp-name: io.github.jigstore/jigstore -->
+
 [![ci](https://github.com/jigstore/jigstore/actions/workflows/ci.yml/badge.svg)](https://github.com/jigstore/jigstore/actions/workflows/ci.yml)
-[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/jigstore/jigstore/blob/main/LICENSE)
 [![Sponsor](https://img.shields.io/badge/sponsor-GitHub%20Sponsors-ea4aaa.svg)](https://github.com/sponsors/ankit22sharma)
 [![Buy me a coffee](https://img.shields.io/badge/buy%20me%20a%20coffee-support-e8590c.svg)](https://buymeacoffee.com/ankit22sharma)
 
@@ -21,8 +23,8 @@ Each tool is a jig in this catalog. The first one is a chart builder.
 
 | jig | what it does |
 |---|---|
-| [`chart`](src/jigstore/chart/USAGE.md) | 12 chart types (bar, line, area, scatter, pie, donut, histogram, waterfall, funnel, heatmap, sparkline) from JSON to SVG or PNG |
-| [`table`](src/jigstore/table/USAGE.md) | Rows, or a CSV/JSON file, to Markdown, SVG, PNG, HTML or CSV, with totals, formats, sorting and in-cell bars and sparklines |
+| [`chart`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/chart/USAGE.md) | 12 chart types (bar, line, area, scatter, pie, donut, histogram, waterfall, funnel, heatmap, sparkline) from JSON to SVG or PNG |
+| [`table`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/table/USAGE.md) | Rows, or a CSV/JSON file, to Markdown, SVG, PNG, HTML or CSV, with totals, formats, sorting and in-cell bars and sparklines |
 
 ## Install
 
@@ -41,7 +43,7 @@ jigstore chart '{"type":"bar","title":"Revenue by region","data":{"North":124000
 # prints: revenue.png
 ```
 
-![bar](examples/bar.svg)
+![bar](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/bar.svg)
 
 The CLI prints only the output path, so the result costs the agent a few tokens.
 Errors are one line on stderr that say what to fix, with exit code 2.
@@ -59,16 +61,16 @@ save({"type": "line", "x": ["Q1", "Q2"], "series": {"Web": [3, 5]}}, "out.png")
 
 | | | |
 |---|---|---|
-| ![](examples/bar-grouped.svg) | ![](examples/bar-stacked.svg) | ![](examples/hbar.svg) |
-| ![](examples/line.svg) | ![](examples/area.svg) | ![](examples/area-stacked.svg) |
-| ![](examples/scatter.svg) | ![](examples/pie.svg) | ![](examples/donut.svg) |
-| ![](examples/histogram.svg) | ![](examples/dark.svg) | ![](examples/negative.svg) |
-| ![](examples/waterfall.svg) | ![](examples/funnel.svg) | ![](examples/heatmap.svg) |
-| ![](examples/bar-highlight.svg) | ![](examples/bar-percent.svg) | ![](examples/line-smooth.svg) |
+| ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/bar-grouped.svg) | ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/bar-stacked.svg) | ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/hbar.svg) |
+| ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/line.svg) | ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/area.svg) | ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/area-stacked.svg) |
+| ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/scatter.svg) | ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/pie.svg) | ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/donut.svg) |
+| ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/histogram.svg) | ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/dark.svg) | ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/negative.svg) |
+| ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/waterfall.svg) | ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/funnel.svg) | ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/heatmap.svg) |
+| ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/bar-highlight.svg) | ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/bar-percent.svg) | ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/line-smooth.svg) |
 
-Sparkline, for tables and text: ![](examples/sparkline.svg)
+Sparkline, for tables and text: ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/sparkline.svg)
 
-Specs for every chart above are in [`examples/specs.json`](examples/specs.json).
+Specs for every chart above are in [`examples/specs.json`](https://github.com/jigstore/jigstore/blob/main/examples/specs.json).
 
 ### Options that tell a story
 
@@ -91,7 +93,7 @@ Specs for every chart above are in [`examples/specs.json`](examples/specs.json).
 - Gaps in line data (`null`) break the line instead of dropping to zero.
 - Light and dark themes, colorblind-friendly palettes, accessible `<title>`.
 - Small output: most example SVGs are 2 to 4 KB with no scripts or external fonts.
-- Safe with untrusted specs: text is escaped and colors are validated. See [SECURITY.md](SECURITY.md).
+- Safe with untrusted specs: text is escaped and colors are validated. See [SECURITY.md](https://github.com/jigstore/jigstore/blob/main/SECURITY.md).
 
 ### Tokens and time
 
@@ -117,7 +119,7 @@ jigstore table '{"from":"q3.csv","total":{"Region":"Total","Revenue":"sum"}}'   
 jigstore table @spec.json -o q3.png                                              # or .svg .html .csv .md
 ```
 
-![revenue table](examples/table-revenue.svg) ![scorecard table](examples/table-scorecard.svg)
+![revenue table](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/table-revenue.svg) ![scorecard table](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/table-scorecard.svg)
 
 Why an agent would use it rather than write a Markdown table itself:
 
@@ -139,7 +141,7 @@ Markdown, HTML and CSV keep up to 1,000.
 
 ## Using it from an agent
 
-**Shell access (cheapest).** Copy [`docs/agent-prompt.md`](docs/agent-prompt.md) into your agent's instructions,
+**Shell access (cheapest).** Copy [`docs/agent-prompt.md`](https://github.com/jigstore/jigstore/blob/main/docs/agent-prompt.md) into your agent's instructions,
 or let the agent run `jigstore docs chart` or `jigstore docs table` when it needs the
 spec format (about 250 tokens each). Nothing is loaded into context until it's used.
 
@@ -172,7 +174,7 @@ and the older `initialize` handshake (2024-11-05 to 2025-11-25).
 
 Each tool lives in `src/jigstore/<name>/` with a `USAGE.md` of 300 tokens or less,
 a CLI subcommand, an entry in `CATALOG` and in `JIGS` in `mcp.py`, examples and tests.
-See [CONTRIBUTING.md](CONTRIBUTING.md).
+See [CONTRIBUTING.md](https://github.com/jigstore/jigstore/blob/main/CONTRIBUTING.md).
 
 ## Support the project
 

@@ -6,6 +6,22 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-30
+
+### Fixed
+
+- Images and links in the README now work on PyPI (they were relative to the repo).
+
+### Added
+
+- `server.json` for the official MCP registry, listed as `io.github.jigstore/jigstore`. Each
+  release now updates the registry after PyPI, using GitHub OIDC (no token).
+- Classifiers for Python 3.10 to 3.14, and Source and Documentation links.
+
+### Changed
+
+- License metadata uses the SPDX expression `MIT` (needs setuptools 77 or later to build).
+
 ## [0.2.0] - 2026-11-30
 
 First release on PyPI: `pip install jigstore`.
@@ -64,6 +80,7 @@ First release on PyPI: `pip install jigstore`.
 - Chart builder: bar, hbar, line, area, scatter, pie, donut and histogram from a JSON spec
   to SVG or PNG, with a CLI and a Python API.
 
-[Unreleased]: https://github.com/jigstore/jigstore/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/jigstore/jigstore/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/jigstore/jigstore/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/jigstore/jigstore/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jigstore/jigstore/releases/tag/v0.1.0
