@@ -33,13 +33,15 @@ Run all three before you finish. There is no build step.
 | `src/jigstore/chart/USAGE.md` | the spec format agents read. Shipped in the package |
 | `src/jigstore/table/render.py` | the table jig: rows or a CSV/JSON file in, md/svg/html/csv out (`render_table`, `save_table`) |
 | `examples/tables.json`, `examples/data/` | table examples and the CSV they read |
+| `src/jigstore/qr/encode.py` | QR Code encoder (byte mode, versions 1 to 40, levels L/M/Q/H, mask scoring) |
+| `src/jigstore/qr/render.py` | the qr jig: `text`, `url` or `wifi` in, SVG out |
 | `src/jigstore/registry.py` | the jig registry: a `Jig` record per jig (`BUILTIN`), plugins from the `jigstore.jigs` entry point, `jigs()`, `get()`. The CLI, MCP server and hosted service read it |
 | `src/jigstore/testing.py` | `check_jig()`, the contract test every jig passes (formats, determinism, fuzz, token budget, no network) |
 | `src/jigstore/cli.py` | `jigstore list / docs / mcp`, plus one subcommand per registered jig |
 | `src/jigstore/mcp.py` | stdio MCP server with one `jig` tool built from the registry. `Toolset` lets the hosted service reuse it |
 | `src/jigstore/__init__.py` | `__version__`; `CATALOG` is derived from the registry for older code |
 | `examples/specs.json` | one spec per example; covers every chart type |
-| `tests/` | `test_chart` (examples, CLI), `test_features` (options, security), `test_table`, `test_mcp`, `test_fuzz` (charts and tables), `test_registry` (contract kit, plugins) |
+| `tests/` | `test_chart` (examples, CLI), `test_features` (options, security), `test_table`, `test_mcp`, `test_fuzz` (charts and tables), `test_registry` (contract kit, plugins), `test_improvements` (0.3 chart and table options), `test_qr` (decodes with zxing-cpp when installed, as in the `qr-decode` CI job) |
 
 ## Rules that tests enforce
 

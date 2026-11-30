@@ -109,6 +109,12 @@ def _chart_render(spec, fmt="svg", base_dir=None):
     return render(spec, base_dir)
 
 
+def _qr_render(spec, fmt="svg", base_dir=None):
+    from .qr.render import render_qr
+
+    return render_qr(spec, fmt, base_dir)
+
+
 def _table_render(spec, fmt="md", base_dir=None):
     from .table.render import render_table
 
@@ -134,6 +140,16 @@ BUILTIN: tuple[Jig, ...] = (
         default="md",
         example={"rows": [{"Region": "N", "Revenue": 12}, {"Region": "S", "Revenue": 9}]},
         package="jigstore.table",
+        builtin=True,
+    ),
+    Jig(
+        name="qr",
+        summary="text, a URL or Wi-Fi details -> a scannable QR code as SVG or PNG",
+        render=_qr_render,
+        formats=("svg",),
+        default="svg",
+        example={"url": "https://jigstore.dev"},
+        package="jigstore.qr",
         builtin=True,
     ),
 )

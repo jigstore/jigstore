@@ -50,3 +50,9 @@ for name, spec in tables.items():
     md = tokens(render_table(full, "md", EX))
     html = tokens(render_table(full, "html", EX))
     print(f"| {name} | {a} | {md} | {html} | {100 - 100 * a // html}% |")
+
+from jigstore.qr import render_qr  # noqa: E402
+
+qr = {"url": "https://github.com/jigstore/jigstore", "label": "github.com/jigstore", "size": 220}
+with open(os.path.join(EX, "qr.svg"), "w", encoding="utf-8") as f:
+    f.write(render_qr(qr))
