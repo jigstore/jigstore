@@ -8,6 +8,10 @@ All notable changes are listed here. The format follows
 
 ### Added
 
+- **qr jig** (`jigstore qr`): `"url"`, `"text"` or `"wifi"` in, a scannable QR code as SVG or
+  PNG out. Pure Python encoder for all 40 versions and levels L, M, Q and H; options `ec`,
+  `size`, `margin`, `color`, `bg`, `label`. A new `qr-decode` CI job decodes a code of every
+  version and level with zxing-cpp.
 - Jig registry (`jigstore.registry`). Each jig is one `Jig` record, and the CLI, the MCP
   `jig` tool and the hosted service are built from it, so a new jig needs no other wiring.
 - Plugins: other packages can add jigs through the `jigstore.jigs` entry point. They show up

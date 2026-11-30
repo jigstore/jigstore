@@ -19,12 +19,13 @@ short spec and a deterministic tool does the rest. The output is the same every 
 the model writes about 20 times fewer tokens, and the result arrives in under a second
 instead of 5 to 30 seconds of streaming.
 
-Each tool is a jig in this catalog. The first one is a chart builder.
+Each tool is a jig in this catalog.
 
 | jig | what it does |
 |---|---|
 | [`chart`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/chart/USAGE.md) | 12 chart types (bar, line, area, scatter, pie, donut, histogram, waterfall, funnel, heatmap, sparkline) from JSON to SVG or PNG |
-| [`table`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/table/USAGE.md) | Rows, or a CSV/JSON file, to Markdown, SVG, PNG, HTML or CSV, with totals, formats, sorting and in-cell bars and sparklines |
+| [`table`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/table/USAGE.md) | Rows, or a CSV/JSON file, to Markdown, SVG, PNG, HTML or CSV, with totals, subtotals, formats, sorting, color rules and in-cell bars and sparklines |
+| [`qr`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/qr/USAGE.md) | Text, a URL or Wi-Fi details to a scannable QR code, SVG or PNG |
 
 ## Install
 
@@ -149,6 +150,23 @@ Why an agent would use it rather than write a Markdown table itself:
 Percentages are written as whole or decimal numbers (`12`, `95.5`) and shown with 2 decimals
 unless `decimals` says otherwise. Images show 25 rows by default (`max_rows` up to 200);
 Markdown, HTML and CSV keep up to 1,000.
+
+## QR jig
+
+```sh
+jigstore qr '{"url":"https://github.com/jigstore/jigstore","label":"github.com/jigstore"}' -o qr.png
+jigstore qr '{"wifi":{"ssid":"Office","password":"...","type":"WPA"}}' -o wifi.png
+```
+
+![qr code](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/qr.svg)
+
+A model can't draw a working QR code: every module depends on error correction that has
+to be computed. Agents usually have to install a library and write code for it. With the
+jig the spec is about 15 tokens. The encoder is pure Python with no dependencies, covers
+all 40 QR versions and the four error correction levels, and picks the smallest code that
+fits. CI decodes a code of every version and level with an independent reader (zxing-cpp).
+Wi-Fi codes escape `;`, `,`, `:`, `"` and `\` in the network name and password, which is
+easy to get wrong by hand.
 
 ## Using it from an agent
 

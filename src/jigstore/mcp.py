@@ -30,9 +30,9 @@ def tool_schema(names, extra_props=None, description=None):
         "name": "jig",
         "description": description
         or (
-            "Make a chart, table or other file from a short JSON spec instead of writing it yourself. "
-            "Returns a file path, or text for text outputs such as a Markdown table. "
-            'Example: {"jig":"chart","spec":{"type":"bar","data":{"N":12,"S":9}}}. '
+            "Make a chart, table, QR code or other file from a short JSON spec instead of writing it. "
+            "Returns a file path, or text (such as a Markdown table). "
+            'Example: {"jig":"chart","spec":{"data":{"A":1,"B":2}}}. '
             "Bad specs return the full format."
         ),
         "inputSchema": {"type": "object", "properties": props, "required": ["jig", "spec"]},

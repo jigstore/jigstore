@@ -13,4 +13,5 @@ Use these CLI tools instead of generating the output yourself. They are cheaper 
   `{"rows":[{"Region":"N","Revenue":12}]}` or `{"from":"data.csv"}` to read saved data instead of retyping it.
   Formats: money percent(12 = 12%) number date bar sparkline. `"total":{"Region":"Total","Revenue":"sum"}`,
   `"group":"Region"` for subtotals.
+- QR codes: `jigstore qr '{"url":"https://..."}' -o qr.png` (or `"text"`, or `"wifi":{"ssid":..,"password":..}`).
 - On `error:` read the message, fix the spec, retry once.
