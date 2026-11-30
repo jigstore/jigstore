@@ -170,10 +170,12 @@ written only inside it.
 The server has no dependencies and supports both the 2026-07-28 stateless MCP protocol
 and the older `initialize` handshake (2024-11-05 to 2025-11-25).
 
-## Adding a tool
+## Adding a jig
 
-Each tool lives in `src/jigstore/<name>/` with a `USAGE.md` of 300 tokens or less,
-a CLI subcommand, an entry in `CATALOG` and in `JIGS` in `mcp.py`, examples and tests.
+Each jig lives in `src/jigstore/<name>/` with a `USAGE.md` of 300 tokens or less and one
+entry in the registry (`src/jigstore/registry.py`). The CLI, the MCP server and the hosted
+service pick it up from there. You can also publish a jig as your own package through the
+`jigstore.jigs` entry point; `jigstore list` shows it next to the built-in jigs.
 See [CONTRIBUTING.md](https://github.com/jigstore/jigstore/blob/main/CONTRIBUTING.md).
 
 ## Support the project

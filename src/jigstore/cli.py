@@ -1,12 +1,15 @@
-"""Command line entry point. Output is kept to one short line so it costs the agent few tokens."""
+"""Command line entry point. Output is kept to one short line so it costs the agent few tokens.
+
+Every registered jig gets a subcommand: `jigstore <jig> '<spec>' [-o out.ext]`.
+"""
 
 from __future__ import annotations
 
 import argparse
+import os
 import sys
-from importlib import resources
 
-from . import CATALOG, __version__
+from . import __version__
 
 
 def _read_spec(arg: str) -> str:
@@ -18,66 +21,58 @@ def _read_spec(arg: str) -> str:
     return arg
 
 
-def _docs(name: str) -> str:
-    return resources.files(f"jigstore.{name}").joinpath("USAGE.md").read_text(encoding="utf-8")
-
-
 def main(argv=None) -> int:
+    from .registry import PLUGIN_ERRORS, jigs
+
+    all_jigs = jigs()
     ap = argparse.ArgumentParser(prog="jigstore", description="Deterministic tools for AI agents.")
     ap.add_argument("--version", action="version", version=f"jigstore {__version__}")
     sub = ap.add_subparsers(dest="cmd")
-    sub.add_parser("list", help="list tools, one line each")
+    sub.add_parser("list", help="list jigs, one line each")
     sub.add_parser("mcp", help="run the MCP server on stdio")
-    d = sub.add_parser("docs", help="print a tool's compact usage")
-    d.add_argument("tool", choices=sorted(CATALOG))
-    c = sub.add_parser("chart", help="render a chart from a JSON spec")
-    c.add_argument("spec", help="JSON string, @file.json, or - for stdin")
-    c.add_argument("-o", "--out", default="chart.svg", help="output .svg/.png path, or - for SVG on stdout")
-    c.add_argument("--scale", type=float, default=2.0, help="PNG pixel scale (default 2)")
-    t = sub.add_parser("table", help="render a table from a JSON spec or a CSV/JSON file")
-    t.add_argument("spec", help="JSON string, @file.json, or - for stdin")
-    t.add_argument("-o", "--out", default=None, help="output .md/.svg/.png/.html/.csv; default prints Markdown")
-    t.add_argument("--scale", type=float, default=2.0, help="PNG pixel scale (default 2)")
+    d = sub.add_parser("docs", help="print a jig's compact usage")
+    d.add_argument("tool", choices=sorted(all_jigs))
+    for j in all_jigs.values():
+        p = sub.add_parser(j.name, help=j.summary.split(" -> ")[0])
+        p.add_argument("spec", help="JSON string, @file.json, or - for stdin")
+        exts = "/".join(f".{f}" for f in j.outputs)
+        if j.inline:
+            help_out = f"output {exts}; default prints {j.inline}"
+            default = None
+        else:
+            help_out = f"output {exts} path, or - to print {j.default}"
+            default = f"{j.name}.{j.default}"
+        p.add_argument("-o", "--out", default=default, help=help_out)
+        p.add_argument("--scale", type=float, default=2.0, help="PNG pixel scale (default 2)")
     a = ap.parse_args(argv)
     for stream in (sys.stdin, sys.stdout):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
 
     if a.cmd == "list":
-        for k, v in CATALOG.items():
-            print(f"{k}: {v}")
+        for k, j in all_jigs.items():
+            print(f"{k}: {j.summary}" + ("" if j.builtin else " (plugin)"))
+        for k, err in PLUGIN_ERRORS.items():
+            print(f"{k}: failed to load ({err})", file=sys.stderr)
         return 0
     if a.cmd == "mcp":
         from .mcp import serve
 
         return serve()
     if a.cmd == "docs":
-        print(_docs(a.tool), end="")
+        print(all_jigs[a.tool].docs(), end="")
         return 0
-    if a.cmd == "chart":
-        from .chart import SpecError, render, save
+    if a.cmd in all_jigs:
+        from .chart.render import SpecError
 
-        try:
-            spec = _read_spec(a.spec)
-            if a.out == "-":
-                sys.stdout.write(render(spec) + "\n")
-            else:
-                print(save(spec, a.out, a.scale))
-        except (SpecError, OSError) as e:
-            print(f"error: {e}", file=sys.stderr)
-            return 2
-        return 0
-    if a.cmd == "table":
-        import os
-
-        from .table import SpecError, render_table, save_table
-
+        j = all_jigs[a.cmd]
         try:
             spec = _read_spec(a.spec)
             if a.out in (None, "-"):
-                sys.stdout.write(render_table(spec, "md", os.getcwd()))
+                fmt = j.inline or j.default
+                sys.stdout.write(j.render(spec, fmt, os.getcwd()).rstrip("\n") + "\n")
             else:
-                print(save_table(spec, a.out, os.getcwd(), a.scale))
+                print(j.save(spec, a.out, os.getcwd(), a.scale))
         except (SpecError, OSError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 2

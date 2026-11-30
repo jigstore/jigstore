@@ -35,8 +35,25 @@ A tool belongs here if an agent would otherwise generate the output token by tok
 - **`USAGE.md` stays under 300 tokens.** It is what an agent reads to learn the tool.
 - **The MCP tool description stays under 150 tokens.** Clients load it on every turn.
 
-Each tool lives in `src/jigstore/<name>/` with `USAGE.md`, a CLI subcommand, an
-entry in `CATALOG` and the MCP `TOOLS` list, examples and tests.
+Each jig lives in `src/jigstore/<name>/` with `render.py` and `USAGE.md`, plus one `Jig`
+entry in `BUILTIN` in `src/jigstore/registry.py`. The CLI, the MCP server and the hosted
+service read the registry, so there is nothing else to wire up. Add examples and tests, and
+make sure `jigstore.testing.check_jig` passes.
+
+### Publishing a jig as your own package
+
+A jig doesn't have to live in this repo. Publish a package (for example `jigstore-invoice`)
+that exposes a `Jig` through the `jigstore.jigs` entry point:
+
+```toml
+[project.entry-points."jigstore.jigs"]
+invoice = "jigstore_invoice:JIG"
+```
+
+Once installed, it shows up in `jigstore list`, gets its own CLI subcommand and is
+callable through the local MCP `jig` tool. Run `check_jig(JIG)` from `jigstore.testing`
+in your tests. Plugins can't replace a built-in jig, and the hosted service only runs
+built-in jigs.
 
 ## Commits and releases
 
