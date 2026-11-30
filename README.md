@@ -30,7 +30,7 @@ Each tool is a jig in this catalog. The first one is a chart builder.
 
 ```sh
 pip install jigstore
-# PNG output: also install cairosvg, or have rsvg-convert on PATH
+# PNG output: adds resvg, a self-contained wheel (no system libraries) for Linux, macOS and Windows
 pip install "jigstore[png]"
 ```
 
@@ -67,6 +67,7 @@ save({"type": "line", "x": ["Q1", "Q2"], "series": {"Web": [3, 5]}}, "out.png")
 | ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/histogram.svg) | ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/dark.svg) | ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/negative.svg) |
 | ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/waterfall.svg) | ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/funnel.svg) | ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/heatmap.svg) |
 | ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/bar-highlight.svg) | ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/bar-percent.svg) | ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/line-smooth.svg) |
+| ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/bar-combo.svg) | ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/line-dates.svg) | ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/line-log.svg) |
 
 Sparkline, for tables and text: ![](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/sparkline.svg)
 
@@ -84,15 +85,21 @@ Specs for every chart above are in [`examples/specs.json`](https://github.com/ji
 | `legend` | `"legend": "bottom"` | `top`, `bottom` or `none` |
 | `palette` | `"palette": "colorblind"` | `default`, `colorblind` (Okabe-Ito), `mono`, `warm`, `cool` |
 | `decimals`, `grid`, `font` | `"decimals": 1, "grid": false` | Number format, gridlines, font family |
+| `y2` | `"y2": "Margin", "y2suffix": "%"` | Draws that series as a line against a second axis on the right (bar and line charts) |
+| `scale` | `"scale": "log"` | Log scale for data that spans several orders of magnitude (bar, line, scatter) |
+| `from` | `"from": "sales.csv", "x": "Month", "y": ["Revenue", "Cost"]` | Reads the columns from a CSV or JSON file instead of typing the data |
+| `numbers` | `"numbers": "indian"` | Lakh and crore: `₹12.4L`, `₹1.2Cr`, `12,34,567` |
+| dates | `"x": ["2026-01-05", "2026-02-02"]` | ISO dates make a time axis: points are spaced by time and ticks fall on round dates. `"xtype": "category"` turns it off |
 
 ### What it handles for you
 
-- Round axis ticks and compact numbers (`$1.5M`, `40K`, `12%`).
+- Round axis ticks and compact numbers (`$1.5M`, `40K`, `12%`), or lakh and crore with `"numbers": "indian"`.
 - Labels that fit: long category names are rotated or shortened, crowded axes skip labels.
 - Pie slices beyond 8 are grouped into "Other". Slice and cell labels pick black or white text for contrast.
 - Gaps in line data (`null`) break the line instead of dropping to zero.
 - Light and dark themes, colorblind-friendly palettes, accessible `<title>`.
 - Small output: most example SVGs are 2 to 4 KB with no scripts or external fonts.
+- Errors an agent can act on: a misspelled option or column gets a "did you mean" (`unknown option "colour"; did you mean "colors"?`), and unknown options are errors rather than silently ignored.
 - Safe with untrusted specs: text is escaped and colors are validated. See [SECURITY.md](https://github.com/jigstore/jigstore/blob/main/SECURITY.md).
 
 ### Tokens and time
@@ -134,6 +141,10 @@ Why an agent would use it rather than write a Markdown table itself:
   tokens in the examples; the spec costs 78 to 111.
 - **Safe output.** Text is escaped in every format, and CSV cells that start with `=`, `+`,
   `-` or `@` are neutralised so spreadsheets don't run them as formulas.
+
+- **Report tables, not just grids.** `"group": "Region"` adds a subtotal row after each
+  region. Column `rules` color cells by value (`{"below": 0, "color": "#dc2626"}`), and
+  `"wrap": true` wraps long text onto several lines in images instead of cutting it.
 
 Percentages are written as whole or decimal numbers (`12`, `95.5`) and shown with 2 decimals
 unless `decimals` says otherwise. Images show 25 rows by default (`max_rows` up to 200);

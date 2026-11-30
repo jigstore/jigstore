@@ -106,7 +106,7 @@ def _chart_render(spec, fmt="svg", base_dir=None):
 
     if fmt != "svg":
         raise SpecError(f"chart output must be svg or png, got {fmt!r}")
-    return render(spec)
+    return render(spec, base_dir)
 
 
 def _table_render(spec, fmt="md", base_dir=None):

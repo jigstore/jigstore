@@ -28,7 +28,8 @@ Run all three before you finish. There is no build step.
 | Path | What |
 |---|---|
 | `src/jigstore/chart/render.py` | the chart jig: spec in, SVG string out. `render()` dispatches by `type` |
-| `src/jigstore/chart/png.py` | optional PNG via cairosvg or rsvg-convert |
+| `src/jigstore/chart/png.py` | optional PNG: resvg (the `[png]` extra), else cairosvg, else rsvg-convert |
+| `src/jigstore/chart/dates.py` | ISO date parsing and round date ticks for time axes |
 | `src/jigstore/chart/USAGE.md` | the spec format agents read. Shipped in the package |
 | `src/jigstore/table/render.py` | the table jig: rows or a CSV/JSON file in, md/svg/html/csv out (`render_table`, `save_table`) |
 | `examples/tables.json`, `examples/data/` | table examples and the CSV they read |
@@ -55,6 +56,8 @@ Run all three before you finish. There is no build step.
 - **Untrusted input.** Escape all text with `escape()`. Never put a spec value into an
   SVG attribute unless it is a number formatted with `n()` or passed through `color()`
   or a similar strict check. Cap list sizes and string lengths (`MAX_POINTS`, `MAX_TEXT`).
+- **Unknown options are errors** with a "did you mean". A new option must be added to
+  `OPTIONS` in `chart/render.py` (or `TABLE_OPTIONS` / `COLUMN_OPTIONS` for tables).
 - **Every chart type has an example** in `examples/specs.json` (`test_every_type_covered`).
 
 ## Adding a chart type

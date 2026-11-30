@@ -5,6 +5,7 @@ Input is a small dict ("spec"); output is a compact, self-contained SVG string.
 
 from __future__ import annotations
 
+import difflib
 import json
 import math
 import re
@@ -169,37 +170,56 @@ def _decimals(step):
     return 6
 
 
-def fmt(v, step=None, pre="", suf="", compact=True, dec=None):
+NUMBER_SYSTEMS = ("intl", "indian")
+_UNITS = {
+    "intl": ((1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")),
+    "indian": ((1e7, "Cr"), (1e5, "L"), (1e3, "K")),  # crore, lakh
+}
+
+
+def group(s: str, system: str = "intl") -> str:
+    """Apply digit grouping to a plain number string: 1234567.5 -> 1,234,567.5 or 12,34,567.5."""
+    neg = s.startswith("-")
+    whole, _, frac = s.lstrip("-").partition(".")
+    if system == "indian" and len(whole) > 3:
+        head, tail = whole[:-3], whole[-3:]
+        parts = []
+        while len(head) > 2:
+            parts.insert(0, head[-2:])
+            head = head[:-2]
+        whole = ",".join(([head] if head else []) + parts + [tail])
+    else:
+        whole = f"{int(whole):,}" if whole.isdigit() else whole
+    return ("-" if neg else "") + whole + ("." + frac if frac else "")
+
+
+def fmt(v, step=None, pre="", suf="", compact=True, dec=None, system="intl"):
     """Format a number for a label: 1500 -> 1.5K, prefix/suffix applied after the sign.
-    `dec` forces a fixed number of decimals (zeros kept)."""
+    `dec` forces a fixed number of decimals (zeros kept). `system` "indian" uses lakh (L) and
+    crore (Cr) and groups digits as 12,34,567."""
     if v is None:
         return ""
-    if dec is not None:
-        a = abs(v)
-        div, unit = 1, ""
-        if compact:
-            for d, u in ((1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")):
-                if a >= d:
-                    div, unit = d, u
-                    break
-        s = f"{a / div:,.{dec}f}"
-        sign = "-" if v < 0 and s.strip("0.,") else ""
-        return f"{sign}{pre}{s}{unit}{suf}"
     a = abs(v)
     div, unit = 1, ""
     if compact:
-        for d, u in ((1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")):
+        for d, u in _UNITS.get(system, _UNITS["intl"]):
             if a >= d:
                 div, unit = d, u
                 break
-    x = abs(v) / div
+    if dec is not None:
+        s = group(f"{a / div:.{dec}f}", system)
+        sign = "-" if v < 0 and s.strip("0.,") else ""
+        return f"{sign}{pre}{s}{unit}{suf}"
+    x = a / div
     if step is not None:
         dec = _decimals(step / div)
     else:
         dec = 0 if x >= 100 else 1 if x >= 10 else 2
-    s = f"{x:,.{dec}f}" if div == 1 else f"{x:.{dec}f}"
+    s = f"{x:.{dec}f}"
     if "." in s:
         s = s.rstrip("0").rstrip(".")
+    if div == 1:
+        s = group(s, system)
     sign = "-" if v < 0 and s.strip("0.,") else ""
     return f"{sign}{pre}{s}{unit}{suf}"
 
@@ -276,7 +296,10 @@ class Canvas:
         self.pre = str(spec.get("prefix", ""))[:12]
         self.suf = str(spec.get("suffix", ""))[:12]
         self.compact = spec.get("compact", True)
-        if self.suf[:1] in ("K", "M", "B", "T", "k", "m", "b"):
+        self.numsys = spec.get("numbers", "intl")
+        if self.numsys not in NUMBER_SYSTEMS:
+            raise SpecError('"numbers" must be "intl" (1.2M) or "indian" (12L, 1.2Cr)')
+        if self.suf[:1] in ("K", "M", "B", "T", "k", "m", "b", "L", "C"):
             self.compact = False  # values are already scaled: "$1,240K", not "$1.24KK"
         self.dec = opt_num(spec, "decimals", None, 0, 6, True)
         self.grid = spec.get("grid", True) is not False
@@ -292,7 +315,12 @@ class Canvas:
         self.bg = bg if bg == "none" else color(bg, '"bg"')
 
     def f(self, v, step=None):
-        return fmt(v, None if self.dec is not None else step, self.pre, self.suf, self.compact, self.dec)
+        return fmt(v, None if self.dec is not None else step, self.pre, self.suf, self.compact, self.dec, self.numsys)
+
+    def f2(self, v, step=None):
+        """Labels on the second y axis (y2prefix, y2suffix)."""
+        pre, suf = str(self.s.get("y2prefix", ""))[:12], str(self.s.get("y2suffix", ""))[:12]
+        return fmt(v, None if self.dec is not None else step, pre, suf, self.compact, self.dec, self.numsys)
 
     def add(self, x):
         self.out.append(x)
@@ -430,10 +458,14 @@ class Canvas:
 def cat_series(s):
     """Normalise categorical data to (labels, {name: [values]})."""
     data, x, ser = s.get("data"), s.get("x"), s.get("series")
+    if x is not None and not isinstance(x, list):
+        raise SpecError('"x" must be a list of labels, like "x": ["Q1", "Q2"]')
     if ser is None:
         if isinstance(data, dict):
             x, ser = list(data), {"": list(data.values())}
         elif isinstance(data, list) and data and isinstance(data[0], (list, tuple)):
+            if not all(isinstance(p, (list, tuple)) and len(p) >= 2 for p in data):
+                raise SpecError('"data" as a list of pairs must look like [["A", 1], ["B", 2]]')
             x, ser = [p[0] for p in data], {"": [p[1] for p in data]}
         elif isinstance(data, list):
             ser = {"": data}
@@ -496,12 +528,34 @@ def parse_refs(s):
     return out
 
 
-class Plot:
-    """Axes with a linear y scale and a categorical ("cat") or linear ("lin") x scale."""
+def log_ticks(lo, hi):
+    """Ticks for a log axis: powers of ten, with 2 and 5 between them over short ranges."""
+    a, b = math.floor(math.log10(lo) + 1e-9), math.ceil(math.log10(hi) - 1e-9)
+    if b == a:
+        b = a + 1
+    mult = (1, 2, 5) if b - a <= 3 else (1,)
+    out = [m * 10.0**e for e in range(a, b + 1) for m in mult]
+    out = [v for v in out if v <= 10.0**b]
+    first = max([v for v in out if v <= lo * (1 + 1e-9)], default=out[0])
+    last = min([v for v in out if v >= hi * (1 - 1e-9)], default=out[-1])
+    return [v for v in out if first <= v <= last]
 
-    def __init__(self, c, top, ylo, yhi, xspec, thin=False, vgrid=False):
+
+def y_scale(s):
+    sc = s.get("scale", "linear")
+    if sc not in ("linear", "log"):
+        raise SpecError('"scale" must be "linear" or "log"')
+    return sc == "log"
+
+
+class Plot:
+    """Axes with a linear or log y scale, an optional second y axis on the right (y2), and a
+    categorical ("cat"), linear ("lin") or date ("time") x scale."""
+
+    def __init__(self, c, top, ylo, yhi, xspec, thin=False, vgrid=False, y2=None):
         s, th = c.s, c.th
         self.c = c
+        self.log = y_scale(s)
         self.refs = parse_refs(s)
         for v, _ in self.refs:
             ylo, yhi = min(ylo, v), max(yhi, v)
@@ -513,17 +567,45 @@ class Plot:
         if ylo > yhi:
             raise SpecError('"ymin" must be below "ymax"')
         est = max(80, c.H - top - 50)
-        self.yt, ystep = ticks(ylo, yhi, max(3, min(8, round(est / 60) + 1)))
-        ylab = [c.f(v, ystep) for v in self.yt]
+        nt = max(3, min(8, round(est / 60) + 1))
+        if self.log:
+            if ylo <= 0:
+                raise SpecError('"scale": "log" needs values above 0; drop zeros and negatives or use a linear scale')
+            self.yt = log_ticks(ylo, yhi)
+            ylab = [c.f(v) for v in self.yt]
+        else:
+            self.yt, ystep = ticks(ylo, yhi, nt)
+            ylab = [c.f(v, ystep) for v in self.yt]
         left = 16 + max(text_w(t, 11) for t in ylab) + 8 + (20 if s.get("ylabel") else 0)
         right = 16
+        self.y2t = None
+        if y2 is not None:
+            self.y2t, y2step = ticks(y2[0], y2[1], len(self.yt) if not self.log else nt)
+            y2lab = [c.f2(v, y2step) for v in self.y2t]
+            right = 16 + max(text_w(t, 11) for t in y2lab) + 8 + (20 if s.get("y2label") else 0)
         self.kind = xspec[0]
         rot, every = False, 1
-        if self.kind == "lin":
+        if self.kind == "time":
+            from .dates import ticks as date_ticks
+
+            pw0 = c.W - left - right
+            lo_t, hi_t = xspec[1], xspec[2]
+            xt, xl = date_ticks(lo_t, hi_t, max(3, min(10, int(pw0 // 90))))
+            self.xt, xlab = list(xt), list(xl)
+            if self.xt[0] > lo_t:  # the frame starts at the first point; only round dates get labels
+                self.xt.insert(0, lo_t)
+                xlab.insert(0, "")
+            if self.xt[-1] < hi_t:
+                self.xt.append(hi_t)
+                xlab.append("")
+            self.kind = "lin"
+            right = max(right, text_w(next(t for t in reversed(xlab) if t), 11) / 2 + 4)
+            xlh = 18
+        elif self.kind == "lin":
             pw0 = c.W - left - right
             self.xt, xstep = ticks(xspec[1], xspec[2], max(3, min(10, int(pw0 // 90))))
             big = max(abs(self.xt[0]), abs(self.xt[-1])) >= 10000
-            xlab = [fmt(v, xstep, compact=c.compact and big) for v in self.xt]
+            xlab = [fmt(v, xstep, compact=c.compact and big, system=c.numsys) for v in self.xt]
             right = max(right, text_w(xlab[-1], 11) / 2 + 4)
             left = max(left, text_w(xlab[0], 11) / 2 + 4)
             xlh = 18
@@ -553,7 +635,17 @@ class Plot:
             raise SpecError("not enough room for the plot; increase w/h or shorten labels")
         self.y0, self.y1 = self.yt[0], self.yt[-1]
         if self.y1 == self.y0:  # never divide by a zero-height axis
-            self.y1 = self.y0 + 1
+            self.y1 = self.y0 * 10 if self.log else self.y0 + 1
+        if self.y2t is not None:
+            self.y20, self.y21 = self.y2t[0], self.y2t[-1]
+            if self.y21 == self.y20:
+                self.y21 = self.y20 + 1
+            for v, t in zip(self.y2t, y2lab):
+                c.text(self.R + 8, self.y2(v) + 4, t, 11, th["muted"], "start")
+            if s.get("y2label"):
+                c.text(
+                    c.W - 14, (self.T + self.B) / 2, fit(s["y2label"], 12, self.H), 12, th["muted"], "middle", rotate=90
+                )
         for v, t in zip(self.yt, ylab):
             yy = self.y(v)
             if c.grid:
@@ -565,7 +657,8 @@ class Plot:
                 xx = self.x(v)
                 if vgrid and c.grid:
                     c.line(xx, self.T, xx, self.B, th["grid"])
-                c.text(xx, self.B + 17, t, 11, th["muted"], "middle")
+                if t:
+                    c.text(xx, self.B + 17, t, 11, th["muted"], "middle")
         else:
             self.n = len(xlab)
             for i, t in enumerate(xlab):
@@ -583,8 +676,18 @@ class Plot:
             c.text(26, (self.T + self.B) / 2, fit(s["ylabel"], 12, self.H), 12, th["muted"], "middle", rotate=-90)
 
     def y(self, v):
-        y = self.B - (v - self.y0) / (self.y1 - self.y0) * self.H
+        if self.log:
+            if v <= 0:
+                return self.B
+            a, b = math.log10(self.y0), math.log10(self.y1)
+            y = self.B - (math.log10(v) - a) / (b - a) * self.H
+        else:
+            y = self.B - (v - self.y0) / (self.y1 - self.y0) * self.H
         return min(self.B, max(self.T, y))  # values outside ymin/ymax are clipped to the frame
+
+    def y2(self, v):
+        y = self.B - (v - self.y20) / (self.y21 - self.y20) * self.H
+        return min(self.B, max(self.T, y))
 
     def x(self, v):
         return self.L + (v - self.x0) / (self.x1 - self.x0) * self.W
@@ -603,7 +706,7 @@ class Plot:
             )
             if label:
                 c.text(self.R, yy - 5, fit(label, 11, self.W / 2), 11, c.th["fg"], "end", 500)
-        zy = self.y(0) if zero and self.y0 <= 0 <= self.y1 else self.B
+        zy = self.y(0) if zero and not self.log and self.y0 <= 0 <= self.y1 else self.B
         c.line(self.L, zy, self.R, zy, c.th["axis"])
 
 
@@ -644,7 +747,17 @@ def bar(c, s):
     cats, ser = _sort(s, *cat_series(s))
     names = list(ser)
     cols = c.colors(names)
+    y2names = _y2_names(s, names)
+    y2ser = {k: ser[k] for k in y2names}
+    if y2names:
+        ser = {k: v for k, v in ser.items() if k not in y2names}
+        allnames, allcols = names, cols
+        names = list(ser)
+        cols = [allcols[allnames.index(k)] for k in names]
+    log = y_scale(s)
     stack = bool(s.get("stack")) and len(names) > 1
+    if log and stack:
+        raise SpecError('"scale": "log" does not work with stacked bars')
     if stack and s.get("stack") == "percent":
         ser = _percent(cats, ser)
         c.pre, c.suf = "", "%"
@@ -659,8 +772,9 @@ def bar(c, s):
         c.H = min(c.H, 4000)
         c.fullH = c.H
     top = c.header()
-    if _named(names):
-        top = c.place_legend(list(zip(names, cols)), top)
+    legend = list(zip(names, cols)) + [(k, allcols[allnames.index(k)]) for k in y2names]
+    if _named(names) or y2names:
+        top = c.place_legend(legend, top)
     if stack:
         pos = [sum(max(0, v[i] or 0) for v in ser.values()) for i in range(len(cats))]
         neg = [sum(min(0, v[i] or 0) for v in ser.values()) for i in range(len(cats))]
@@ -668,14 +782,25 @@ def bar(c, s):
     else:
         vals = [v for vs in ser.values() for v in vs if v is not None] or [0]
         lo, hi = min(0, min(vals)), max(0, max(vals))
-    labels = s.get("labels", (ng == 1 and len(cats) <= 16) or (stack and len(cats) <= 16))
+    labels = s.get("labels", not y2names and ((ng == 1 and len(cats) <= 16) or (stack and len(cats) <= 16)))
+    if s.get("xtype", "auto") != "category":
+        from .dates import short_labels
+
+        cats = short_labels([str(k) for k in cats]) or cats
     if stack and s.get("stack") == "percent":
         lo, hi = 0, 100
     if horiz:
+        if y2names or log:
+            raise SpecError('"y2" and "scale": "log" work with vertical bars ("type": "bar"), not hbar')
         return _hbar(c, s, cats, ser, names, cols, stack, ng, lo, hi, top, labels, cat_cols)
-    if labels and not (stack and s.get("stack") == "percent"):
+    if log:
+        pos = [v for vs in ser.values() for v in vs if v is not None]
+        if any(v <= 0 for v in pos):
+            raise SpecError('"scale": "log" needs every value above 0')
+        lo, hi = min(pos), max(pos) * (1.25 if labels else 1)
+    elif labels and not (stack and s.get("stack") == "percent"):
         hi, lo = hi + (hi - lo) * 0.07 * (hi > 0), lo - (hi - lo) * 0.07 * (lo < 0)
-    p = Plot(c, top, lo, hi, ("cat", cats))
+    p = Plot(c, top, lo, hi, ("cat", cats), y2=_y2_range(y2ser, y2names) if y2names else None)
     bg = c.th["bg"]
     for i in range(len(cats)):
         x0, bw = p.band(i)
@@ -712,6 +837,10 @@ def bar(c, s):
                     if text_w(t, 11) <= inner + 6:
                         c.text(bx + bwj / 2, p.y(v) - 5 if v >= 0 else p.y(v) + 14, t, 11, anchor="middle")
     p.finish()
+    xs = [p.band(i)[0] + p.band(i)[1] / 2 for i in range(len(cats))]
+    for nm in y2names:
+        pts = [(x, None if v is None else p.y2(v)) for x, v in zip(xs, y2ser[nm])]
+        _polyline(c, pts, allcols[allnames.index(nm)], "linear", True)
 
 
 def _hbar(c, s, cats, ser, names, cols, stack, ng, lo, hi, top, labels, cat_cols=None):
@@ -835,6 +964,58 @@ def _curve(pts, mode="linear", move=True):
     return out
 
 
+def _y2_names(s, names):
+    """Series drawn as lines against the right axis: "y2": "Margin" or ["Margin", ...]."""
+    y2 = s.get("y2")
+    if y2 is None:
+        return []
+    want = [y2] if isinstance(y2, str) else y2
+    if not isinstance(want, list) or not all(isinstance(v, str) for v in want):
+        raise SpecError('"y2" must be a series name or a list of names, like "y2": "Margin %"')
+    for v in want:
+        if v not in names:
+            raise SpecError(f'"y2": no series {v!r}{suggest(v, names) or f"; series are {names}"}')
+    if len(want) >= len(names):
+        raise SpecError('"y2" must leave at least one series on the left axis')
+    return [nm for nm in names if nm in want]
+
+
+def _y2_range(ser, y2names):
+    vals = [v for nm in y2names for v in ser[nm] if v is not None]
+    if not vals:
+        raise SpecError('"y2" series have no numbers')
+    return min(vals), max(vals)
+
+
+def _polyline(c, pts, col, mode, dots, dashed=False):
+    bg = c.th["bg"]
+    for seg in _segments(pts):
+        dash = ' stroke-dasharray="6 4"' if dashed else ""
+        c.add(
+            f'<path d="{_curve(seg, mode)}" fill="none" stroke="{col}" stroke-width="2.25" '
+            f'stroke-linejoin="round" stroke-linecap="round"{dash}/>'
+        )
+    if dots:
+        for x, y in pts:
+            if y is not None:
+                c.add(f'<circle cx="{n(x)}" cy="{n(y)}" r="3" fill="{col}" stroke="{bg}" stroke-width="1.5"/>')
+
+
+def _x_dates(s, cats, raw_x):
+    """Days since 1970 for each label when the x axis holds ISO dates, else None."""
+    from .dates import all_dates
+
+    xtype = s.get("xtype", "auto")
+    if xtype not in ("auto", "category", "date"):
+        raise SpecError('"xtype" must be "auto", "category" or "date"')
+    if xtype == "category":
+        return None
+    dt = all_dates([str(v) for v in (raw_x or cats)])
+    if xtype == "date" and dt is None:
+        raise SpecError('"xtype": "date" needs ISO dates like "2026-03-05" or "2026-03" in "x"')
+    return dt
+
+
 def line(c, s, area=False):
     raw_x = s.get("x")
     numeric = bool(raw_x) and all(_isnum(v) for v in raw_x)
@@ -842,14 +1023,22 @@ def line(c, s, area=False):
         numeric = False  # years: one tick per year, never "2.02K"
         s = dict(s, x=[str(int(v)) for v in raw_x])
     cats, ser = cat_series(s)
+    dt = None if numeric else _x_dates(s, cats, None)
     idx = list(range(len(cats)))
     if numeric:
         idx.sort(key=lambda i: raw_x[i])
+    elif dt:
+        idx.sort(key=lambda i: dt[i])
     names = list(ser)
     cols = c.colors(names)
-    stack = area and bool(s.get("stack")) and len(names) > 1
+    y2names = _y2_names(s, names)
+    main = [nm for nm in names if nm not in y2names]
+    log = y_scale(s)
+    stack = area and bool(s.get("stack")) and len(main) > 1
+    if log and (area or stack):
+        raise SpecError('"scale": "log" works with line, bar and scatter charts, not area or stacked charts')
     if stack and s.get("stack") == "percent":
-        ser = _percent(cats, ser)
+        ser = _percent(cats, {k: ser[k] for k in main}) | {k: ser[k] for k in y2names}
         c.pre, c.suf = "", "%"
     mode = s.get("curve", "linear")
     if mode not in ("linear", "smooth", "step"):
@@ -857,7 +1046,7 @@ def line(c, s, area=False):
     top = c.header()
     if _named(names):
         top = c.place_legend(list(zip(names, cols)), top)
-    series = [[ser[nm][i] for i in idx] for nm in names]
+    series = [[ser[nm][i] for i in idx] for nm in main]
     if stack:
         acc, cum = [0.0] * len(idx), []
         for vs in series:
@@ -868,24 +1057,33 @@ def line(c, s, area=False):
         vals = [v for vs in series for v in vs if v is not None]
     if not vals:
         raise SpecError("no numeric values")
-    lo, hi = min(vals), max(vals)
-    if area or s.get("zero"):
-        lo, hi = min(0, lo), max(0, hi)
+    if log:
+        if any(v <= 0 for v in vals):
+            raise SpecError('"scale": "log" needs every value above 0')
+        lo, hi = min(vals), max(vals)
+    else:
+        lo, hi = min(vals), max(vals)
+        if area or s.get("zero"):
+            lo, hi = min(0, lo), max(0, hi)
     if stack and s.get("stack") == "percent":
         lo, hi = 0, 100
-    if s.get("labels"):
+    if s.get("labels") and not log:
         hi += (hi - lo) * 0.07
+    y2 = _y2_range(ser, y2names) if y2names else None
     if numeric:
-        p = Plot(c, top, lo, hi, ("lin", min(raw_x), max(raw_x)))
+        p = Plot(c, top, lo, hi, ("lin", min(raw_x), max(raw_x)), y2=y2)
         xs = [p.x(raw_x[i]) for i in idx]
+    elif dt:
+        p = Plot(c, top, lo, hi, ("time", min(dt), max(dt)), y2=y2)
+        xs = [p.x(dt[i]) for i in idx]
     else:
-        p = Plot(c, top, lo, hi, ("cat", cats), thin=True)
+        p = Plot(c, top, lo, hi, ("cat", cats), thin=True, y2=y2)
         xs = [p.band(i)[0] + p.band(i)[1] / 2 for i in idx]
     base = p.y(max(p.y0, min(0, p.y1)))
-    bg = c.th["bg"]
-    one = len(names) == 1
+    one = len(main) == 1
+    show_dots = s.get("dots", len(xs) <= 24)
     for j, vs in enumerate(series):
-        col = cols[j]
+        col = cols[names.index(main[j])]
         if stack:
             up = list(zip(xs, [p.y(v) for v in cum[j]]))
             dn = list(zip(xs, [p.y(v) for v in cum[j - 1]] if j else [base] * len(xs)))[::-1]
@@ -893,22 +1091,23 @@ def line(c, s, area=False):
             c.add(f'<path d="{_curve(up, mode)}" fill="none" stroke="{col}" stroke-width="1.5"/>')
             continue
         pts = [(x, None if v is None else p.y(v)) for x, v in zip(xs, vs)]
-        for seg in _segments(pts):
-            if area:
+        if area:
+            for seg in _segments(pts):
                 d = _curve(seg, mode) + f"L{n(seg[-1][0])} {n(base)}L{n(seg[0][0])} {n(base)}Z"
                 c.add(f'<path d="{d}" fill="{col}" fill-opacity="{".22" if one else ".14"}"/>')
-            c.add(
-                f'<path d="{_curve(seg, mode)}" fill="none" stroke="{col}" stroke-width="2.25" '
-                'stroke-linejoin="round" stroke-linecap="round"/>'
-            )
-        show_dots = s.get("dots", len(xs) <= 24)
-        for (x, y), v in zip(pts, vs):
-            if y is None:
-                continue
-            if show_dots:
-                c.add(f'<circle cx="{n(x)}" cy="{n(y)}" r="3" fill="{col}" stroke="{bg}" stroke-width="1.5"/>')
-            if s.get("labels"):
-                c.text(x, y - 8, c.f(v), 11, anchor="middle")
+        _polyline(c, pts, col, mode, show_dots)
+        if s.get("labels"):
+            for (x, y), v in zip(pts, vs):
+                if y is not None:
+                    c.text(x, y - 8, c.f(v), 11, anchor="middle")
+    for nm in y2names:
+        vs = [ser[nm][i] for i in idx]
+        pts = [(x, None if v is None else p.y2(v)) for x, v in zip(xs, vs)]
+        _polyline(c, pts, cols[names.index(nm)], mode, show_dots, dashed=True)
+        if s.get("labels"):
+            for (x, y), v in zip(pts, vs):
+                if y is not None:
+                    c.text(x, y - 8, c.f2(v), 11, anchor="middle")
     p.finish(zero=area or bool(s.get("zero")))
 
 
@@ -946,7 +1145,13 @@ def scatter(c, s):
     xs, ys = [p[0] for p in allp], [p[1] for p in allp]
     pad = lambda a, b: (b - a) * 0.04 or 1  # noqa: E731
     px, py = pad(min(xs), max(xs)), pad(min(ys), max(ys))
-    p = Plot(c, top, min(ys) - py, max(ys) + py, ("lin", min(xs) - px, max(xs) + px), vgrid=True)
+    if y_scale(s):
+        if min(ys) <= 0:
+            raise SpecError('"scale": "log" needs every y value above 0')
+        ylo, yhi = min(ys) / 1.15, max(ys) * 1.15
+    else:
+        ylo, yhi = min(ys) - py, max(ys) + py
+    p = Plot(c, top, ylo, yhi, ("lin", min(xs) - px, max(xs) + px), vgrid=True)
     smax = max((q[2] for q in allp if q[2]), default=0)
     bg = c.th["bg"]
     for j, nm in enumerate(names):
@@ -1282,13 +1487,94 @@ def _load(spec):
     return dict(spec)
 
 
-def render(spec) -> str:
-    """Render a spec (dict or JSON string) to an SVG string."""
+OPTIONS = frozenset(
+    """type title subtitle data x y series values from y2 y2label y2prefix y2suffix scale xtype numbers
+    w h width height theme palette colors prefix suffix compact decimals legend grid labels ymin ymax refs
+    highlight sort stack curve zero dots font bg horizontal xlabel ylabel bins hole max_slices center
+    center_label total area dot shape size label group""".split()
+)
+
+
+def suggest(word, choices) -> str:
+    """'; did you mean "x"?' for a near miss, else ''."""
+    hit = difflib.get_close_matches(str(word), list(choices), 1, 0.6)
+    return f'; did you mean "{hit[0]}"?' if hit else ""
+
+
+def check_options(s, known=OPTIONS, jig="chart"):
+    """Unknown options are an error, so an agent learns about a typo instead of a silently ignored key."""
+    for k in s:
+        if k not in known and not str(k).startswith(("_", "$")):
+            raise SpecError(f'unknown option "{k}"{suggest(k, known)} (see: jigstore docs {jig})')
+
+
+def _from_file(s, base_dir):
+    """ "from": "sales.csv" with "x": "Month" and "y": "Revenue" (or a list) -> chart data."""
+    from ..table.render import _read_file
+
+    cols, rows = _read_file(s.pop("from"), base_dir)
+    if not isinstance(rows, list) or not rows:
+        raise SpecError('"from": the file has no rows')
+    if all(isinstance(r, dict) for r in rows):
+        cols = cols or list(dict.fromkeys(k for r in rows for k in r))
+        rows = [[r.get(k) for k in cols] for r in rows]
+    if not cols or not all(isinstance(r, list) for r in rows):
+        raise SpecError('"from": a JSON file must be a list of objects or {"columns": [...], "rows": [[...]]}')
+    cols = [str(k) for k in cols]
+    col = {k: i for i, k in enumerate(cols)}
+
+    def pick(name, what):
+        if name not in col:
+            raise SpecError(f'"{what}": no column {name!r}{suggest(name, cols)}; columns are {cols}')
+        return [r[col[name]] if col[name] < len(r) else None for r in rows]
+
+    x = s.pop("x", None)
+    y = s.pop("y", None)
+    if x is not None and not isinstance(x, str):
+        raise SpecError('with "from", "x" is a column name, like "x": "Month"')
+    xs = cols[0] if x is None else x
+    if y is None:
+        ys = [k for k in cols if k != xs and any(_isnum(r[col[k]]) for r in rows if col[k] < len(r))]
+    else:
+        ys = [y] if isinstance(y, str) else y
+    if not isinstance(ys, list) or not ys or not all(isinstance(v, str) for v in ys):
+        raise SpecError('"y" must be a column name or a list of names, like "y": ["Revenue", "Cost"]')
+    t = s["type"]
+    if t == "histogram":
+        s["values"] = pick(ys[0], "y")
+    elif t == "scatter":
+        xv, yv = pick(xs, "x"), pick(ys[0], "y")
+        size = pick(s.pop("size"), "size") if isinstance(s.get("size"), str) else None
+        lab = pick(s.pop("label"), "label") if isinstance(s.get("label"), str) else None
+        grp = pick(s.pop("group"), "group") if isinstance(s.get("group"), str) else None
+        ser = {}
+        for i in range(len(rows)):
+            pt = [xv[i], yv[i]] + ([size[i]] if size else []) + ([str(lab[i])] if lab else [])
+            ser.setdefault(str(grp[i]) if grp else "", []).append(pt)
+        s["series"] = ser
+    elif t == "heatmap":
+        s["x"] = ys
+        s["series"] = {str(lbl): [r[col[k]] for k in ys] for lbl, r in zip(pick(xs, "x"), rows)}
+    else:
+        s["x"] = [str(v) for v in pick(xs, "x")]
+        s["series"] = {("" if len(ys) == 1 else k): pick(k, "y") for k in ys}
+    s.pop("data", None)
+    return s
+
+
+def render(spec, base_dir=None) -> str:
+    """Render a spec (dict or JSON string) to an SVG string.
+
+    base_dir is the folder "from" may read a CSV or JSON file in. None (the default) refuses
+    "from", which is what the hosted service relies on."""
     s = _load(spec)
+    check_options(s)
     t = str(s.get("type", "bar")).lower()
     s["type"] = {"column": "bar", "hist": "histogram", "doughnut": "donut"}.get(t, t)
     if s["type"] not in TYPES:
-        raise SpecError(f"unknown type {t!r}; use one of: {', '.join(TYPES)}")
+        raise SpecError(f"unknown type {t!r}{suggest(t, TYPES)}; use one of: {', '.join(TYPES)}")
+    if "from" in s:
+        s = _from_file(s, base_dir)
     c = Canvas(s)
     t = s["type"]
     if t in ("bar", "hbar"):

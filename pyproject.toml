@@ -29,7 +29,7 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-png = ["cairosvg>=2.5"]
+png = ["resvg-py>=0.5"]
 
 [project.scripts]
 jigstore = "jigstore.cli:main"

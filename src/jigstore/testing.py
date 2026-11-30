@@ -44,6 +44,36 @@ JUNK = [
 ]
 
 
+KEYS = [
+    "type",
+    "data",
+    "rows",
+    "x",
+    "y",
+    "series",
+    "title",
+    "items",
+    "text",
+    "from",
+    "w",
+    "y2",
+    "scale",
+    "numbers",
+    "xtype",
+    "group",
+    "columns",
+    "rules",
+    "wrap",
+    "stack",
+    "total",
+    "start",
+    "end",
+    "tasks",
+    "size",
+    "label",
+]
+
+
 def _junk(rng: random.Random, depth=0):
     pick = rng.randrange(9 if depth < 3 else 6)
     if pick == 0:
@@ -55,12 +85,7 @@ def _junk(rng: random.Random, depth=0):
     if pick in (3, 4, 5):
         return rng.choice(JUNK)
     if pick in (6, 7):
-        return {
-            rng.choice(["type", "data", "rows", "x", "series", "title", "items", "text", "from", "w"]): _junk(
-                rng, depth + 1
-            )
-            for _ in range(rng.randrange(1, 4))
-        }
+        return {rng.choice(KEYS): _junk(rng, depth + 1) for _ in range(rng.randrange(1, 4))}
     return [_junk(rng, depth + 1) for _ in range(rng.randrange(0, 4))]
 
 
