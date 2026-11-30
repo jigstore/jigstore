@@ -25,6 +25,10 @@ jobs:
         run: |
           v=$(python -c "import sys; sys.path.insert(0, 'src'); import jigstore; print(jigstore.__version__)")
           test "v$v" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != version $v"; exit 1; }
+      - name: server.json matches the tag
+        run: |
+          v=$(jq -r .version server.json); p=$(jq -r '.packages[0].version' server.json)
+          test "v$v" = "$GITHUB_REF_NAME" && test "$v" = "$p" || { echo "server.json $v/$p != $GITHUB_REF_NAME"; exit 1; }
       - run: pip install build twine
       - run: python -m build
       - run: twine check --strict dist/*
@@ -85,10 +89,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: server.json matches the tag
-        run: |
-          v=$(jq -r .version server.json); p=$(jq -r '.packages[0].version' server.json)
-          test "v$v" = "$GITHUB_REF_NAME" && test "$v" = "$p" || { echo "server.json $v/$p != $GITHUB_REF_NAME"; exit 1; }
       - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
       - name: Download and verify mcp-publisher
         run: |
