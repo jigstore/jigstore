@@ -56,3 +56,9 @@ from jigstore.qr import render_qr  # noqa: E402
 qr = {"url": "https://github.com/jigstore/jigstore", "label": "github.com/jigstore", "size": 220}
 with open(os.path.join(EX, "qr.svg"), "w", encoding="utf-8") as f:
     f.write(render_qr(qr))
+
+from jigstore.timeline import render_timeline  # noqa: E402
+
+plan = json.load(open(os.path.join(EX, "timeline.json"), encoding="utf-8"))
+with open(os.path.join(EX, "timeline.svg"), "w", encoding="utf-8") as f:
+    f.write(render_timeline(plan))

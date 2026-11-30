@@ -115,6 +115,12 @@ def _qr_render(spec, fmt="svg", base_dir=None):
     return render_qr(spec, fmt, base_dir)
 
 
+def _timeline_render(spec, fmt="svg", base_dir=None):
+    from .timeline.render import render_timeline
+
+    return render_timeline(spec, fmt, base_dir)
+
+
 def _table_render(spec, fmt="md", base_dir=None):
     from .table.render import render_table
 
@@ -150,6 +156,16 @@ BUILTIN: tuple[Jig, ...] = (
         default="svg",
         example={"url": "https://jigstore.dev"},
         package="jigstore.qr",
+        builtin=True,
+    ),
+    Jig(
+        name="timeline",
+        summary="tasks with start and end dates -> a Gantt chart or roadmap as SVG or PNG",
+        render=_timeline_render,
+        formats=("svg",),
+        default="svg",
+        example={"tasks": [{"name": "Design", "start": "2026-01-05", "end": "2026-01-30"}]},
+        package="jigstore.timeline",
         builtin=True,
     ),
 )

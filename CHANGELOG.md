@@ -8,6 +8,9 @@ All notable changes are listed here. The format follows
 
 ### Added
 
+- **timeline jig** (`jigstore timeline`): tasks with `start` and `end` (or a `date` for a
+  milestone) in, a Gantt chart or roadmap as SVG or PNG out. Groups, `progress`, `owner`,
+  `today` and `markers`; reads `"from": "plan.csv"`.
 - **qr jig** (`jigstore qr`): `"url"`, `"text"` or `"wifi"` in, a scannable QR code as SVG or
   PNG out. Pure Python encoder for all 40 versions and levels L, M, Q and H; options `ec`,
   `size`, `margin`, `color`, `bg`, `label`. A new `qr-decode` CI job decodes a code of every
