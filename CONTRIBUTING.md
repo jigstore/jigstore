@@ -41,8 +41,16 @@ entry in `CATALOG` and the MCP `TOOLS` list, examples and tests.
 ## Commits and releases
 
 Use short, imperative commit messages. Add a line under `Unreleased` in `CHANGELOG.md`
-for user-visible changes. Maintainers release by bumping `__version__`, moving the
-changelog entries under the new version, and pushing a `vX.Y.Z` tag.
+for user-visible changes. Maintainers release like this:
+
+1. Set the new version in `src/jigstore/__init__.py`, `pyproject.toml` and both `version`
+   fields in `server.json`. The release fails if any of them differ from the tag.
+2. Move the `Unreleased` changelog entries under the new version.
+3. Merge, then push a `vX.Y.Z` tag on `main`.
+4. The release workflow builds and checks the package, creates the GitHub release, then waits
+   for approval in the `pypi` environment. After approval it uploads to PyPI with Trusted
+   Publishing and updates the [MCP registry](https://registry.modelcontextprotocol.io)
+   listing (`io.github.jigstore/jigstore`) with GitHub OIDC. No tokens are stored.
 
 ## How changes reach `main`
 
