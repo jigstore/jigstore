@@ -26,6 +26,7 @@ Each tool is a jig in this catalog.
 | [`chart`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/chart/USAGE.md) | 12 chart types (bar, line, area, scatter, pie, donut, histogram, waterfall, funnel, heatmap, sparkline) from JSON to SVG or PNG |
 | [`table`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/table/USAGE.md) | Rows, or a CSV/JSON file, to Markdown, SVG, PNG, HTML or CSV, with totals, subtotals, formats, sorting, color rules and in-cell bars and sparklines |
 | [`qr`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/qr/USAGE.md) | Text, a URL or Wi-Fi details to a scannable QR code, SVG or PNG |
+| [`timeline`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/timeline/USAGE.md) | Tasks with dates to a Gantt chart or roadmap, with groups, progress, milestones and a today marker |
 
 ## Install
 
@@ -150,6 +151,22 @@ Why an agent would use it rather than write a Markdown table itself:
 Percentages are written as whole or decimal numbers (`12`, `95.5`) and shown with 2 decimals
 unless `decimals` says otherwise. Images show 25 rows by default (`max_rows` up to 200);
 Markdown, HTML and CSV keep up to 1,000.
+
+## Timeline jig
+
+```sh
+jigstore timeline @plan.json -o plan.png
+jigstore timeline '{"from":"plan.csv","today":"2026-02-10"}' -o plan.svg   # columns name,start,end,group,owner,progress
+```
+
+![timeline](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/timeline.svg)
+
+Tasks need a `name` plus `start` and `end` (inclusive; `2026-03` means the whole month), or
+a `date` for a milestone. `group` gives each group a band and a color, `progress` shades the
+done part of a bar, `owner` is written next to it, and `today` and `markers` draw vertical
+lines. Nothing reads the clock: "today" is the date in the spec, so the same spec always
+gives the same image. The [example spec](https://github.com/jigstore/jigstore/blob/main/examples/timeline.json) is about 210 tokens; the SVG
+it replaces is about 1,030, and the layout math is where models usually go wrong.
 
 ## QR jig
 

@@ -1,0 +1,9 @@
+{"title":"Jigstore roadmap","subtitle":"Q1 2026","today":"2026-02-10","markers":[{"date":"2026-03-01","label":"Code freeze"}],
+"tasks":[
+{"name":"Registry and plugins","start":"2026-01-05","end":"2026-01-16","group":"Platform","owner":"Ankit","progress":100},
+{"name":"Hosted deploy","start":"2026-01-19","end":"2026-02-20","group":"Platform","owner":"Ankit","progress":45},
+{"name":"qr jig","start":"2026-01-12","end":"2026-01-23","group":"Jigs","owner":"Agent","progress":100},
+{"name":"timeline jig","start":"2026-01-26","end":"2026-02-13","group":"Jigs","owner":"Agent","progress":70},
+{"name":"diagram jig","start":"2026-02-16","end":"2026-03-20","group":"Jigs"},
+{"name":"Launch post","start":"2026-03-09","end":"2026-03-13","group":"Marketing","owner":"Ankit"},
+{"name":"Public launch","date":"2026-03-16","group":"Marketing"}]}
