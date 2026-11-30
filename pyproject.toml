@@ -1,24 +1,29 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "jigstore"
-version = "0.2.0"
+version = "0.2.1"
 description = "Deterministic tools for AI agents: write a short spec instead of generating the output."
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Ankit Sharma" }]
 requires-python = ">=3.10"
 dependencies = []
 keywords = ["ai-agents", "llm", "tools", "charts", "svg", "token-efficient"]
 classifiers = [
-  "License :: OSI Approved :: MIT License",
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",
   "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
   "Typing :: Typed",
   "Topic :: Scientific/Engineering :: Visualization",
 ]
@@ -31,6 +36,8 @@ jigstore = "jigstore.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/jigstore/jigstore"
+Source = "https://github.com/jigstore/jigstore"
+Documentation = "https://github.com/jigstore/jigstore#readme"
 Issues = "https://github.com/jigstore/jigstore/issues"
 Changelog = "https://github.com/jigstore/jigstore/blob/main/CHANGELOG.md"
 
