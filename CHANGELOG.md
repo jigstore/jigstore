@@ -6,6 +6,17 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Jig registry (`jigstore.registry`). Each jig is one `Jig` record, and the CLI, the MCP
+  `jig` tool and the hosted service are built from it, so a new jig needs no other wiring.
+- Plugins: other packages can add jigs through the `jigstore.jigs` entry point. They show up
+  in `jigstore list` (marked "plugin"), the CLI and the local MCP server. A plugin can't
+  replace a built-in jig.
+- `jigstore.testing.check_jig()`, the contract test every jig passes: every format renders,
+  output is deterministic, junk input only ever raises `SpecError`, `USAGE.md` fits the token
+  budget, and nothing opens a network connection.
+
 ## [0.2.1] - 2026-11-30
 
 ### Fixed

@@ -32,11 +32,13 @@ Run all three before you finish. There is no build step.
 | `src/jigstore/chart/USAGE.md` | the spec format agents read. Shipped in the package |
 | `src/jigstore/table/render.py` | the table jig: rows or a CSV/JSON file in, md/svg/html/csv out (`render_table`, `save_table`) |
 | `examples/tables.json`, `examples/data/` | table examples and the CSV they read |
-| `src/jigstore/cli.py` | `jigstore list / docs / chart / mcp` |
-| `src/jigstore/mcp.py` | stdio MCP server with one `jig` tool; `JIGS` maps names to handlers. `Toolset` lets the hosted service reuse it |
-| `src/jigstore/__init__.py` | `CATALOG` of jigs and `__version__` |
+| `src/jigstore/registry.py` | the jig registry: a `Jig` record per jig (`BUILTIN`), plugins from the `jigstore.jigs` entry point, `jigs()`, `get()`. The CLI, MCP server and hosted service read it |
+| `src/jigstore/testing.py` | `check_jig()`, the contract test every jig passes (formats, determinism, fuzz, token budget, no network) |
+| `src/jigstore/cli.py` | `jigstore list / docs / mcp`, plus one subcommand per registered jig |
+| `src/jigstore/mcp.py` | stdio MCP server with one `jig` tool built from the registry. `Toolset` lets the hosted service reuse it |
+| `src/jigstore/__init__.py` | `__version__`; `CATALOG` is derived from the registry for older code |
 | `examples/specs.json` | one spec per example; covers every chart type |
-| `tests/` | `test_chart` (examples, CLI), `test_features` (options, security), `test_table`, `test_mcp`, `test_fuzz` (charts and tables) |
+| `tests/` | `test_chart` (examples, CLI), `test_features` (options, security), `test_table`, `test_mcp`, `test_fuzz` (charts and tables), `test_registry` (contract kit, plugins) |
 
 ## Rules that tests enforce
 
@@ -62,15 +64,21 @@ Run all three before you finish. There is no build step.
 2. Add it to `TYPES` and to the dispatch in `render()`.
 3. Add an example to `examples/specs.json`, tests to `tests/test_features.py`, and fuzz
    coverage if it reads new keys (`tests/test_fuzz.py`).
-4. Update `USAGE.md`, the type list in `mcp.py` `TOOLS`, `docs/agent-prompt.md` and
-   `CHANGELOG.md`. Check the token budgets still pass.
+4. Update `USAGE.md`, `docs/agent-prompt.md` and `CHANGELOG.md`. Check the token budgets still pass.
 5. Run `python scripts/build_examples.py` and look at the new SVG.
 
 ## Adding a new jig
 
-Create `src/jigstore/<name>/` with `render.py`, `USAGE.md` and `__init__.py` (the table
-jig is the model to copy), add it to `CATALOG`, a CLI subcommand in `cli.py`, a handler in
-`JIGS` and the `jig` enum in `mcp.py`, examples in `scripts/build_examples.py`, tests and fuzz.
+1. Create `src/jigstore/<name>/` with `render.py`, `USAGE.md` and `__init__.py` (the table
+   jig is the model to copy). `render(spec, fmt, base_dir) -> str` returns SVG or text.
+2. Add one `Jig(...)` entry to `BUILTIN` in `registry.py`: name, summary, `render`,
+   `formats`, `default` and a small `example`. That is the only wiring: the CLI subcommand,
+   the MCP `jig` enum and the hosted `/v1/<name>` endpoint come from the registry. PNG comes
+   free when `formats` includes `"svg"`.
+3. Add examples in `scripts/build_examples.py`, tests, and fuzz coverage. `test_registry`
+   runs `check_jig()` on every built-in jig.
+4. Update `README.md`, `docs/agent-prompt.md` and `CHANGELOG.md`.
+
 Read `CONTRIBUTING.md` first: new jigs need an issue agreeing on the spec format.
 
 ## Conventions

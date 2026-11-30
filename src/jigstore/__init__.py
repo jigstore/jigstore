@@ -3,8 +3,15 @@ instead of generating the whole output token by token."""
 
 __version__ = "0.2.1"
 
-# name -> one-line summary. `jigstore list` prints this; `jigstore docs <name>` prints usage.
-CATALOG = {
-    "chart": "12 chart types (bar, line, pie, waterfall, funnel, heatmap, sparkline...) from a JSON spec -> SVG or PNG",
-    "table": "rows or a CSV/JSON file -> Markdown, SVG, PNG, HTML or CSV, with totals, formats and sorting",
-}
+
+def __getattr__(name):
+    # CATALOG (name -> one-line summary) is kept for code written before the registry.
+    if name == "CATALOG":
+        from .registry import jigs
+
+        return {k: j.summary for k, j in jigs().items()}
+    if name in ("Jig", "SpecError", "jigs", "get"):
+        from . import registry
+
+        return getattr(registry, name)
+    raise AttributeError(f"module 'jigstore' has no attribute {name!r}")
