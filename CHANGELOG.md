@@ -16,6 +16,32 @@ All notable changes are listed here. The format follows
 - `jigstore.testing.check_jig()`, the contract test every jig passes: every format renders,
   output is deterministic, junk input only ever raises `SpecError`, `USAGE.md` fits the token
   budget, and nothing opens a network connection.
+- Charts read data from a file: `"from": "sales.csv"` with `"x"` and `"y"` column names
+  (CLI and local MCP server only, inside the working folder).
+- Time axes: ISO dates in `x` space line and area points by time, with ticks on round dates
+  (days, weeks, months, years). Bar charts show `2026-01` as `Jan 2026`. `"xtype": "category"`
+  turns this off.
+- Second y axis: `"y2": "Margin"` draws that series as a line against a right axis, on bar
+  and line charts, with `y2prefix`, `y2suffix` and `y2label`.
+- Log scale: `"scale": "log"` for bar, line and scatter charts.
+- `"numbers": "indian"` for charts and tables: lakh and crore units (`₹12.4L`, `₹1.2Cr`) and
+  12,34,567 grouping.
+- Tables: `"group": "Region"` adds subtotal rows; column `rules` color cells by value;
+  column `"wrap": true` wraps long text in SVG and PNG.
+- Examples: `bar-combo`, `line-dates`, `line-log`.
+
+### Changed
+
+- Unknown options are now errors, with a "did you mean" for near misses, so a typo is
+  reported instead of silently ignored. Keys starting with `_` or `$` are still allowed.
+- `pip install "jigstore[png]"` now installs resvg, a self-contained wheel with no system
+  libraries. cairosvg and rsvg-convert are still used when resvg isn't installed.
+- Unknown chart types and missing columns suggest the closest match.
+
+### Fixed
+
+- A `"data"` list mixing pairs and other values, a non-list `"x"` and a non-list table
+  `"columns"` raised Python errors instead of `SpecError` (found by the new fuzz keys).
 
 ## [0.2.1] - 2026-11-30
 

@@ -17,18 +17,22 @@ from decimal import ROUND_HALF_UP, Decimal
 from html import escape
 
 from ..chart.render import (
+    _UNITS,
     FONT,
     MAX_ABS,
     MAX_TEXT,
     NAMED_PALETTES,
+    NUMBER_SYSTEMS,
     PALETTES,
     THEMES,
     SpecError,
     _curve,
     _load,
     _mix,
+    check_options,
     color,
     fit,
+    group,
     n,
     on,
     opt_num,
@@ -36,6 +40,10 @@ from ..chart.render import (
 )
 
 FORMATS = ("text", "number", "money", "percent", "date", "bar", "sparkline")
+TABLE_OPTIONS = frozenset(
+    "rows columns from title subtitle theme palette w zebra font total sort highlight max_rows bg numbers group".split()
+)
+COLUMN_OPTIONS = frozenset("key label format prefix suffix decimals compact align color width wrap rules".split())
 OUTPUTS = ("md", "svg", "html", "csv")
 MAX_COLS = 30
 MAX_CELLS = 10_000
@@ -108,11 +116,14 @@ def _columns(spec_cols, file_cols, rows):
     """Merge column options from the spec with what the data provides."""
     opts = {}
     order = []
+    if spec_cols is not None and not isinstance(spec_cols, list):
+        raise SpecError('"columns" must be a list of names or objects like {"key": "Revenue", "format": "money"}')
     for c in spec_cols or []:
         if isinstance(c, str):
             c = {"key": c}
         if not isinstance(c, dict) or not isinstance(c.get("key"), str) or not c["key"]:
             raise SpecError('each column must be a name or an object like {"key": "Revenue", "format": "money"}')
+        check_options(c, COLUMN_OPTIONS, "table")
         order.append(c["key"])
         opts[c["key"]] = c
     if file_cols:
@@ -161,8 +172,46 @@ def _matrix(cols, rows, keyed_by_file):
 # ---------------------------------------------------------------- columns
 
 
+def _rules(o, key):
+    """Color rules: [{"below": 0, "color": "#dc2626"}, {"above": 100, "color": "green", "bg": "#dcfce7"}]."""
+    rules = o.get("rules")
+    if rules is None:
+        return []
+    if not isinstance(rules, list) or len(rules) > 10:
+        raise SpecError(f'column {key!r}: "rules" must be a list like [{{"below": 0, "color": "#dc2626"}}]')
+    out = []
+    for r in rules:
+        if not isinstance(r, dict) or not ({"above", "below", "equals"} & set(r)):
+            raise SpecError(f'column {key!r}: each rule needs "above", "below" or "equals", plus "color" or "bg"')
+        check_options(r, {"above", "below", "equals", "color", "bg"}, "table")
+        fg = color(r["color"], f"column {key!r} rule color") if "color" in r else None
+        bg = color(r["bg"], f"column {key!r} rule bg") if "bg" in r else None
+        tests = []
+        for op in ("above", "below", "equals"):
+            if op in r:
+                v = r[op]
+                if op != "equals" and (not _is_num(v) or not math.isfinite(v)):
+                    raise SpecError(f'column {key!r}: rule "{op}" must be a number')
+                tests.append((op, v))
+        out.append((tests, fg, bg))
+    return out
+
+
+def _match(tests, v):
+    for op, x in tests:
+        if op == "equals":
+            if not (v == x or str(v) == str(x)):
+                return False
+        elif not _is_num(v) or (op == "above" and not v > x) or (op == "below" and not v < x):
+            return False
+    return True
+
+
 class Col:
-    def __init__(self, o, values):
+    def __init__(self, o, values, system="intl"):
+        self.system = system
+        self.rules = _rules(o, o["key"])
+        self.wrap = o.get("wrap", False) is True
         self.key = o["key"][:MAX_TEXT]
         self.label = str(o.get("label", self.key))[:MAX_TEXT]
         f = o.get("format")
@@ -187,12 +236,12 @@ class Col:
         self.div, self.unit = 1, ""
         if self.compact and nums0:
             mid = sorted(nums0)[len(nums0) // 2]
-            for d, u in ((1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")):
+            for d, u in _UNITS[system]:
                 if mid >= d:
                     self.div, self.unit = d, u
                     break
         if dec is None:
-            if f == "percent" or (f == "money" and self.div in (1, 1e6, 1e9, 1e12)):
+            if f == "percent" or (f == "money" and self.unit in ("", "M", "B", "T", "L", "Cr")):
                 dec = 2 if f == "percent" or self.div > 1 or not all(float(v).is_integer() for v in nums0) else 0
             elif f == "money":
                 dec = 0  # thousands: $905K
@@ -251,13 +300,13 @@ class Col:
             q = Decimal(1).scaleb(-self.decimals)
             r = Decimal(repr(x)).quantize(q, rounding=ROUND_HALF_UP)
             sign = "-" if v < 0 and r else ""
-            return f"{sign}{self.prefix}{r:,.{self.decimals}f}{self.unit}{self.suffix}"
+            return f"{sign}{self.prefix}{group(f'{r:.{self.decimals}f}', self.system)}{self.unit}{self.suffix}"
         if self.format == "percent":
             # round halves up (22.5 -> 23), which is what people expect in a table
             q = Decimal(1).scaleb(-self.decimals)
             r = Decimal(repr(abs(v))).quantize(q, rounding=ROUND_HALF_UP)
             sign = "-" if v < 0 and r else ""
-            return f"{sign}{self.prefix}{r:,.{self.decimals}f}%{self.suffix}"
+            return f"{sign}{self.prefix}{group(f'{r:.{self.decimals}f}', self.system)}%{self.suffix}"
         if self.format == "sparkline":
             lo, hi = min(v), max(v)
             span = (hi - lo) or 1
@@ -271,7 +320,11 @@ class Col:
 class Table:
     def __init__(self, spec, base_dir=None, image=False):
         s = _load(spec)
+        check_options(s, TABLE_OPTIONS, "table")
         self.s = s
+        system = s.get("numbers", "intl")
+        if system not in NUMBER_SYSTEMS:
+            raise SpecError('"numbers" must be "intl" (1.2M) or "indian" (12L, 1.2Cr)')
         file_cols = None
         rows = s.get("rows")
         if s.get("from") is not None:
@@ -285,10 +338,11 @@ class Table:
         if keyed is not None:
             keyed = [k.get("key") if isinstance(k, dict) else k for k in keyed]
         matrix = _matrix(cols, rows, keyed)
-        self.cols = [Col(o, [r[j] for r in matrix]) for j, o in enumerate(cols)]
+        self.cols = [Col(o, [r[j] for r in matrix], system) for j, o in enumerate(cols)]
         self.rows = [list(r) for r in zip(*[c.values for c in self.cols])] if matrix else []
         self.total = self._total(s.get("total"))
         self._sort(s.get("sort"))
+        self.sub = self._group(s.get("group"), s.get("total"))
         self.hl = self._highlight(s.get("highlight"))
         limit_hi = MAX_IMAGE_ROWS if image else MAX_TEXT_ROWS
         default = DEFAULT_IMAGE_ROWS if image else MAX_TEXT_ROWS
@@ -329,6 +383,49 @@ class Table:
             else:
                 row[j] = ("text", str(how)[:MAX_TEXT])
         return row
+
+    def _group(self, key, total_spec):
+        """Group rows by a column and add a subtotal row after each group. Returns their indices."""
+        if key is None:
+            return set()
+        if not isinstance(key, str):
+            raise SpecError('"group" must be a column name, like "group": "Region"')
+        g = self._col(key, '"group"')
+        hows = {}
+        if isinstance(total_spec, dict):
+            for k, how in total_spec.items():
+                if how in ("sum", "avg", "min", "max"):
+                    hows[self._col(k, '"total"')] = how
+        else:
+            hows = {j: "sum" for j, c in enumerate(self.cols) if c.format in ("number", "money", "bar") and j != g}
+        order, groups = [], {}
+        for r in self.rows:
+            k = "" if r[g] is None else str(r[g])
+            if k not in groups:
+                order.append(k)
+                groups[k] = []
+            groups[k].append(r)
+        rows, sub = [], set()
+        for k in order:
+            members = groups[k]
+            rows += members
+            line = [None] * len(self.cols)
+            line[g] = f"{k} total"[:MAX_TEXT]
+            for j, how in hows.items():
+                nums = [r[j] for r in members if _is_num(r[j])]
+                if not nums:
+                    continue
+                if how == "sum":
+                    v = math.fsum(nums)
+                    line[j] = int(v) if all(isinstance(x, int) for x in nums) else v
+                elif how == "avg":
+                    line[j] = math.fsum(nums) / len(nums)
+                else:
+                    line[j] = (min if how == "min" else max)(nums)
+            sub.add(len(rows))
+            rows.append(line)
+        self.rows = rows
+        return sub
 
     def _sort(self, spec):
         if spec is None:
@@ -385,8 +482,11 @@ def to_markdown(t: Table) -> str:
     out.append("| " + " | ".join(_md_escape(c.label) or " " for c in t.cols) + " |")
     marks = {"left": ":--", "right": "--:", "center": ":-:"}
     out.append("|" + "|".join(marks[c.align] for c in t.cols) + "|")
-    for r in t.rows:
-        out.append("| " + " | ".join(_md_escape(t.cell_text(j, v)) for j, v in enumerate(r)) + " |")
+    for i, r in enumerate(t.rows):
+        cells = [_md_escape(t.cell_text(j, v)) for j, v in enumerate(r)]
+        if i in t.sub:
+            cells = [f"**{x}**" if x else "" for x in cells]
+        out.append("| " + " | ".join(cells) + " |")
     if t.total:
         cells = [_md_escape(t.cell_text(j, v)) for j, v in enumerate(t.total)]
         out.append("| " + " | ".join(f"**{x}**" if x else "" for x in cells) + " |")
@@ -445,6 +545,9 @@ def _theme(s):
 def _cell_color(t, th, j, v):
     """(text color, background) for a cell, or (None, None)."""
     c = t.cols[j]
+    for tests, fg, bg in c.rules:
+        if v is not None and _match(tests, v):
+            return fg or (on(bg) if bg else None), bg
     if not _is_num(v) or c.color is None:
         return None, None
     if c.color == "sign":
@@ -475,8 +578,10 @@ def to_html(t: Table) -> str:
     out.append("</tr></thead><tbody>")
     zebra = _mix(th["bg"], th["grid"], 0.45)
     for i, r in enumerate(t.rows):
-        bg = _mix(th["bg"], pal[0], 0.14) if i in t.hl else (zebra if i % 2 else th["bg"])
-        weight = "font-weight:600;" if i in t.hl else ""
+        bg = _mix(th["bg"], pal[0], 0.14) if i in t.hl else (zebra if i % 2 and i not in t.sub else th["bg"])
+        weight = "font-weight:600;" if i in t.hl or i in t.sub else ""
+        if i in t.sub:
+            weight += f"border-top:1px solid {th['axis']};"
         out.append(f'<tr style="background:{bg};{weight}">')
         for j, v in enumerate(r):
             fg, cbg = _cell_color(t, th, j, v)
@@ -518,7 +623,7 @@ def to_svg(t: Table) -> str:
             w += 90
         if c.format == "sparkline":
             w = max(text_w(c.label, hs) + 2 * pad, 96)
-        widths.append(c.width or min(w, 320))
+        widths.append(c.width or min(w, 220 if c.wrap else 320))
     natural = sum(widths) + 32
     W = opt_num(s, "w", None, 360, 4000, True) or int(min(1200, max(360, natural)))
     room = W - 32
@@ -545,10 +650,28 @@ def to_svg(t: Table) -> str:
     top = y
     tablew = sum(widths)
 
+    def maxw(j):
+        return widths[j] - 2 * pad - (90 if t.cols[j].format == "bar" else 0)
+
+    def wrapped(j, txt):
+        """Split text into lines that fit the column (at most 4; the last one is shortened)."""
+        words, lines = str(txt).split(), []
+        cur = ""
+        for w in words:
+            nxt = f"{cur} {w}" if cur else w
+            if text_w(nxt, fs) <= maxw(j) or not cur:
+                cur = nxt
+            else:
+                lines.append(cur)
+                cur = w
+        lines.append(cur)
+        if len(lines) > 4:
+            lines = lines[:3] + [fit(" ".join(lines[3:]), fs, maxw(j))]
+        return [fit(x, fs, maxw(j)) for x in lines] or [""]
+
     def cell_text(j, txt, yy, bold=False, fill=None, size=fs):
         c = t.cols[j]
-        maxw = widths[j] - 2 * pad - (90 if c.format == "bar" else 0)
-        txt = fit(txt, size, maxw)
+        txt = fit(txt, size, maxw(j))
         if c.align == "right":
             x, anchor = x0[j] + widths[j] - pad, ' text-anchor="end"'
         elif c.align == "center":
@@ -568,19 +691,24 @@ def to_svg(t: Table) -> str:
     y = top + headh
     zebra = _mix(th["bg"], th["grid"], 0.45)
     for i, r in enumerate(t.rows):
+        lines = {j: wrapped(j, t.cell_text(j, v)) for j, v in enumerate(r) if t.cols[j].wrap and isinstance(v, str)}
+        rh = max([rowh] + [16 + 17 * len(x) for x in lines.values()])
+        bold = i in t.hl or i in t.sub
         if i in t.hl:
             parts.append(
-                f'<rect x="16" y="{n(y)}" width="{n(tablew)}" height="{rowh}" fill="{pal[0]}" fill-opacity=".14"/>'
+                f'<rect x="16" y="{n(y)}" width="{n(tablew)}" height="{rh}" fill="{pal[0]}" fill-opacity=".14"/>'
             )
-        elif i % 2 and s.get("zebra", True) is not False:
-            parts.append(f'<rect x="16" y="{n(y)}" width="{n(tablew)}" height="{rowh}" fill="{zebra}"/>')
+        elif i % 2 and i not in t.sub and s.get("zebra", True) is not False:
+            parts.append(f'<rect x="16" y="{n(y)}" width="{n(tablew)}" height="{rh}" fill="{zebra}"/>')
+        if i in t.sub:
+            parts.append(f'<path d="M16 {n(y + 0.5)}H{n(16 + tablew)}" stroke="{th["axis"]}"/>')
         for j, v in enumerate(r):
             c = t.cols[j]
             fg, cbg = _cell_color(t, th, j, v)
             if cbg:
                 parts.append(
                     f'<rect x="{n(x0[j] + 1)}" y="{n(y + 1)}" width="{n(widths[j] - 2)}" '
-                    f'height="{rowh - 2}" rx="2" fill="{cbg}"/>'
+                    f'height="{rh - 2}" rx="2" fill="{cbg}"/>'
                 )
             if c.format == "bar" and _is_num(v) and c.peak:
                 bw = 80 * abs(v) / c.peak
@@ -594,17 +722,20 @@ def to_svg(t: Table) -> str:
                 span = (hi - lo) or 1
                 sx, sw = x0[j] + pad, widths[j] - 2 * pad
                 pts = [
-                    (sx + k * sw / (len(v) - 1), y + rowh - 8 - (val - lo) / span * (rowh - 16))
-                    for k, val in enumerate(v)
+                    (sx + k * sw / (len(v) - 1), y + rh - 8 - (val - lo) / span * (rh - 16)) for k, val in enumerate(v)
                 ]
                 parts.append(
                     f'<path d="{_curve(pts)}" fill="none" stroke="{pal[0]}" '
                     'stroke-width="1.5" stroke-linejoin="round"/>'
                 )
                 continue
-            cell_text(j, t.cell_text(j, v), y + rowh / 2 + 4.5, i in t.hl, fg)
-        parts.append(f'<path d="M16 {n(y + rowh - 0.5)}H{n(16 + tablew)}" stroke="{th["grid"]}"/>')
-        y += rowh
+            if j in lines and len(lines[j]) > 1:
+                for k, ln in enumerate(lines[j]):
+                    cell_text(j, ln, y + 8 + 17 * k + 13, bold, fg)
+                continue
+            cell_text(j, t.cell_text(j, v), y + rh / 2 + 4.5, bold, fg)
+        parts.append(f'<path d="M16 {n(y + rh - 0.5)}H{n(16 + tablew)}" stroke="{th["grid"]}"/>')
+        y += rh
     if t.total:
         parts.append(f'<path d="M16 {n(y + 0.75)}H{n(16 + tablew)}" stroke="{th["fg"]}" stroke-width="1.5"/>')
         for j, v in enumerate(t.total):
