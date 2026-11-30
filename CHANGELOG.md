@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-30
+
 ### Added
 
 - **timeline jig** (`jigstore timeline`): tasks with `start` and `end` (or a `date` for a
@@ -124,7 +126,8 @@ First release on PyPI: `pip install jigstore`.
 - Chart builder: bar, hbar, line, area, scatter, pie, donut and histogram from a JSON spec
   to SVG or PNG, with a CLI and a Python API.
 
-[Unreleased]: https://github.com/jigstore/jigstore/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/jigstore/jigstore/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/jigstore/jigstore/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/jigstore/jigstore/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/jigstore/jigstore/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jigstore/jigstore/releases/tag/v0.1.0
