@@ -40,10 +40,26 @@ entry in `BUILTIN` in `src/jigstore/registry.py`. The CLI, the MCP server and th
 service read the registry, so there is nothing else to wire up. Add examples and tests, and
 make sure `jigstore.testing.check_jig` passes.
 
+### Here or in your own package?
+
+Build it here if anyone could use it, such as a diagram, card or invoice jig. Open an issue
+to agree on the spec format, then send a PR. Built-in jigs ship to every user, run on the
+hosted service, and their authors are named in the release notes.
+
+Publish it as your own package if the jig is:
+
+- **private**, such as your company's own report layout
+- **niche**, useful to a small group of people
+- **heavy**, needing large dependencies that every `pip install jigstore` shouldn't carry
+- **an experiment** you want to try before proposing it
+
+A popular plugin can move into this repo later. Plugins use the same layout and contract
+as built-in jigs, so moving one in is mostly a copy and a PR.
+
 ### Publishing a jig as your own package
 
-A jig doesn't have to live in this repo. Publish a package (for example `jigstore-invoice`)
-that exposes a `Jig` through the `jigstore.jigs` entry point:
+Publish a package (for example `jigstore-invoice`) that exposes a `Jig` through the
+`jigstore.jigs` entry point:
 
 ```toml
 [project.entry-points."jigstore.jigs"]
