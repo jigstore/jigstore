@@ -121,6 +121,12 @@ def _timeline_render(spec, fmt="svg", base_dir=None):
     return render_timeline(spec, fmt, base_dir)
 
 
+def _diagram_render(spec, fmt="svg", base_dir=None):
+    from .diagram.render import render_diagram
+
+    return render_diagram(spec, fmt, base_dir)
+
+
 def _table_render(spec, fmt="md", base_dir=None):
     from .table.render import render_table
 
@@ -166,6 +172,16 @@ BUILTIN: tuple[Jig, ...] = (
         default="svg",
         example={"tasks": [{"name": "Design", "start": "2026-01-05", "end": "2026-01-30"}]},
         package="jigstore.timeline",
+        builtin=True,
+    ),
+    Jig(
+        name="diagram",
+        summary="nodes and edges -> a flowchart or architecture diagram with automatic layout, as SVG, PNG or .drawio",
+        render=_diagram_render,
+        formats=("svg", "drawio"),
+        default="svg",
+        example={"edges": ["Start -> Check -> Done", ["Check", "Fix", "no"]]},
+        package="jigstore.diagram",
         builtin=True,
     ),
 )

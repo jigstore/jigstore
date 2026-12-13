@@ -1,0 +1,48 @@
+{
+  "flowchart": {
+    "title": "Refund request",
+    "edges": [
+      "Request -> Check amount",
+      ["Check amount", "Auto approve", "under $50"],
+      ["Check amount", "Manager review", "$50 or more"],
+      "Manager review -> Approved?",
+      ["Approved?", "Pay out", "yes"],
+      ["Approved?", "Notify customer", "no"],
+      "Auto approve -> Pay out -> Notify customer"
+    ],
+    "nodes": [
+      {"id": "Request", "shape": "pill"},
+      {"id": "Approved?", "shape": "diamond"},
+      {"id": "Notify customer", "shape": "pill"}
+    ]
+  },
+  "architecture": {
+    "title": "Jigstore hosted",
+    "direction": "right",
+    "edges": [
+      "Agent -> CloudFront -> Lambda",
+      ["Lambda", "DynamoDB", "keys, usage"],
+      ["Lambda", "S3", "files"],
+      ["CloudFront", "S3", "/c/*"],
+      {"from": "Lambda", "to": "SES", "label": "verify", "dashed": true}
+    ],
+    "nodes": [
+      {"id": "Agent", "shape": "round"},
+      {"id": "DynamoDB", "shape": "db"},
+      {"id": "S3", "shape": "db"}
+    ],
+    "groups": {"AWS us-east-1": ["CloudFront", "Lambda", "DynamoDB", "S3", "SES"]}
+  },
+  "pipeline": {
+    "title": "Release pipeline",
+    "direction": "right",
+    "edges": [
+      "Commit -> Lint -> Test -> Build -> Tag",
+      ["Tag", "PyPI", "approve"],
+      "PyPI -> MCP registry",
+      ["Test", "Commit", "fail"]
+    ],
+    "nodes": [{"id": "Commit", "shape": "pill"}],
+    "groups": {"CI": ["Lint", "Test", "Build"], "Release": ["Tag", "PyPI", "MCP registry"]}
+  }
+}

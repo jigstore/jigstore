@@ -6,6 +6,19 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-13
+
+### Added
+
+- **diagram jig** (`jigstore diagram`): nodes and edges in, a flowchart or boxes-and-arrows
+  architecture diagram out, with automatic layered layout (cycles included). Edges as
+  `"A -> B -> C"`, `["A", "B", "label"]` or `{"from", "to", "label", "dashed"}`; shapes
+  `box round pill diamond circle db`; `groups` draw labelled boxes; `direction` `down` or
+  `right`. Output: SVG, PNG or `.drawio`, a draw.io file with the same layout so a person
+  can edit the result (labels are plain text, never HTML).
+- README: "Where it fits", with examples of where each jig's output goes (Slack, email,
+  PDF, CI).
+
 ## [0.3.0] - 2026-11-30
 
 ### Added
@@ -126,7 +139,8 @@ First release on PyPI: `pip install jigstore`.
 - Chart builder: bar, hbar, line, area, scatter, pie, donut and histogram from a JSON spec
   to SVG or PNG, with a CLI and a Python API.
 
-[Unreleased]: https://github.com/jigstore/jigstore/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/jigstore/jigstore/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/jigstore/jigstore/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/jigstore/jigstore/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/jigstore/jigstore/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/jigstore/jigstore/compare/v0.1.0...v0.2.0
