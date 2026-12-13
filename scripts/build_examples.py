@@ -62,3 +62,19 @@ from jigstore.timeline import render_timeline  # noqa: E402
 plan = json.load(open(os.path.join(EX, "timeline.json"), encoding="utf-8"))
 with open(os.path.join(EX, "timeline.svg"), "w", encoding="utf-8") as f:
     f.write(render_timeline(plan))
+
+from jigstore.diagram import render_diagram  # noqa: E402
+
+diagrams = json.load(open(os.path.join(EX, "diagrams.json"), encoding="utf-8"))
+print()
+print("| diagram | spec tokens | SVG by hand | draw.io XML by hand | saved vs SVG |")
+print("|---|---:|---:|---:|---:|")
+for name, spec in diagrams.items():
+    svg = render_diagram(spec)
+    with open(os.path.join(EX, f"diagram-{name}.svg"), "w", encoding="utf-8") as f:
+        f.write(svg)
+    with open(os.path.join(EX, f"diagram-{name}.drawio"), "w", encoding="utf-8") as f:
+        f.write(render_diagram(spec, "drawio"))
+    a = tokens(json.dumps(spec, separators=(",", ":")))
+    b, d = tokens(svg), tokens(render_diagram(spec, "drawio"))
+    print(f"| {name} | {a} | {b:,} | {d:,} | {100 - 100 * a // b}% |")

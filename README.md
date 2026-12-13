@@ -27,6 +27,21 @@ Each tool is a jig in this catalog.
 | [`table`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/table/USAGE.md) | Rows, or a CSV/JSON file, to Markdown, SVG, PNG, HTML or CSV, with totals, subtotals, formats, sorting, color rules and in-cell bars and sparklines |
 | [`qr`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/qr/USAGE.md) | Text, a URL or Wi-Fi details to a scannable QR code, SVG or PNG |
 | [`timeline`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/timeline/USAGE.md) | Tasks with dates to a Gantt chart or roadmap, with groups, progress, milestones and a today marker |
+| [`diagram`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/diagram/USAGE.md) | Nodes and edges to a flowchart or architecture diagram with automatic layout, SVG, PNG or `.drawio` |
+
+### Where it fits
+
+Every jig hands the agent a finished file it can put where generated text or an editor
+can't go: a chat reply, an email, a PDF, a CI job. The same spec gives the same file every
+time, with no browser and no install beyond `pip`.
+
+| jig | for example |
+|---|---|
+| `chart` | A revenue chart in a Slack reply. A weekly metrics image in an email digest. The same chart rebuilt from a CSV in a nightly CI report |
+| `table` | A quarterly table as a PNG in Slack, which doesn't show Markdown tables. An inline-styled HTML table in an email. Totals that are computed, not guessed |
+| `timeline` | A project plan image in a status email. A roadmap slide rebuilt from `plan.csv` every week |
+| `qr` | A Wi-Fi code for an office poster. A check-in code in an event invite. A link code printed in a PDF report |
+| `diagram` | A flowchart in a Slack reply. A pipeline diagram in an emailed report. An architecture diagram in a README that CI rebuilds. `.drawio` when a person wants to polish it in draw.io |
 
 ## Install
 
@@ -168,6 +183,31 @@ lines. Nothing reads the clock: "today" is the date in the spec, so the same spe
 gives the same image. The [example spec](https://github.com/jigstore/jigstore/blob/main/examples/timeline.json) is about 210 tokens; the SVG
 it replaces is about 1,030, and the layout math is where models usually go wrong.
 
+## Diagram jig
+
+```sh
+jigstore diagram '{"edges":["Request -> Check -> Done",["Check","Fix","no"]]}' -o flow.png
+jigstore diagram @arch.json -o arch.drawio   # open in draw.io to edit
+```
+
+![flowchart](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/diagram-flowchart.svg) ![architecture](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/diagram-architecture.svg)
+
+The agent lists edges (`"A -> B -> C"`, `["A", "B", "label"]`, or `{"from", "to", "dashed"}`)
+and only the nodes it wants to style: shapes `box round pill diamond circle db`, a color,
+or a group. `"groups": {"AWS": ["API", "DB"]}` draws a labelled box around nodes.
+`"direction": "right"` lays it out left to right.
+
+Layout is automatic: layers by longest path, fewer crossings, nodes placed as close to their
+neighbours as spacing allows, groups kept together and clear of each other. Cycles work.
+The [example specs](https://github.com/jigstore/jigstore/blob/main/examples/diagrams.json)
+are 73 to 103 tokens; the SVG they replace is 838 to 884 (89 to 92% fewer).
+
+**With draw.io.** draw.io is the better tool when a person draws or edits a diagram, and its
+MCP server opens agent diagrams in its editor. The diagram jig covers the other case: a
+finished image the agent can send or save, the same from the same spec, with no browser.
+`-o diagram.drawio` writes the same layout as a draw.io file, so a person can take it from
+there. Labels are written as plain text in that file, never as HTML.
+
 ## QR jig
 
 ```sh
@@ -208,7 +248,7 @@ spec format (about 250 tokens each). Nothing is loaded into context until it's u
 The server exposes one `jig` tool for every jig, so its schema stays about 145 tokens
 per turn however many jigs exist. The full spec format of a jig is returned only when a
 call fails, so it costs nothing while the model gets specs right. Arguments: `jig`
-(`chart` or `table`), `spec`, `out` (a file path whose extension picks the format), and
+(`chart`, `table`, `qr`, `timeline` or `diagram`), `spec`, `out` (a file path whose extension picks the format), and
 `view: true` to also get a PNG back so the model can check the result. A table with no
 `out` comes back as Markdown text. When `JIGSTORE_OUT_DIR` is set, files are read and
 written only inside it.

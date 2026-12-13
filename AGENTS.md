@@ -36,13 +36,15 @@ Run all three before you finish. There is no build step.
 | `src/jigstore/qr/encode.py` | QR Code encoder (byte mode, versions 1 to 40, levels L/M/Q/H, mask scoring) |
 | `src/jigstore/qr/render.py` | the qr jig: `text`, `url` or `wifi` in, SVG out |
 | `src/jigstore/timeline/render.py` | the timeline jig: tasks with dates in, Gantt chart SVG out (uses `chart/dates.py` and `Canvas`) |
+| `src/jigstore/diagram/render.py` | the diagram jig: nodes and edges in, layered auto layout, SVG or `.drawio` out (`layout()` is pure and shared by both) |
+| `examples/diagrams.json` | diagram examples (flowchart, architecture, pipeline) |
 | `src/jigstore/registry.py` | the jig registry: a `Jig` record per jig (`BUILTIN`), plugins from the `jigstore.jigs` entry point, `jigs()`, `get()`. The CLI, MCP server and hosted service read it |
 | `src/jigstore/testing.py` | `check_jig()`, the contract test every jig passes (formats, determinism, fuzz, token budget, no network) |
 | `src/jigstore/cli.py` | `jigstore list / docs / mcp`, plus one subcommand per registered jig |
 | `src/jigstore/mcp.py` | stdio MCP server with one `jig` tool built from the registry. `Toolset` lets the hosted service reuse it |
 | `src/jigstore/__init__.py` | `__version__`; `CATALOG` is derived from the registry for older code |
 | `examples/specs.json` | one spec per example; covers every chart type |
-| `tests/` | `test_chart` (examples, CLI), `test_features` (options, security), `test_table`, `test_mcp`, `test_fuzz` (charts and tables), `test_registry` (contract kit, plugins), `test_improvements` (0.3 chart and table options), `test_timeline`, `test_qr` (decodes with zxing-cpp when installed, as in the `qr-decode` CI job) |
+| `tests/` | `test_chart` (examples, CLI), `test_features` (options, security), `test_table`, `test_mcp`, `test_fuzz` (charts and tables), `test_registry` (contract kit, plugins), `test_improvements` (0.3 chart and table options), `test_timeline`, `test_diagram` (layout never overlaps nodes or groups, `.drawio` is valid and plain text), `test_qr` (decodes with zxing-cpp when installed, as in the `qr-decode` CI job) |
 
 ## Rules that tests enforce
 

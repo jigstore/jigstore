@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jigstore"
-version = "0.3.0"
+version = "0.4.0"
 description = "Deterministic tools for AI agents: write a short spec instead of generating the output."
 readme = "README.md"
 license = "MIT"
@@ -12,7 +12,7 @@ license-files = ["LICENSE"]
 authors = [{ name = "Ankit Sharma" }]
 requires-python = ">=3.10"
 dependencies = []
-keywords = ["ai-agents", "llm", "mcp", "tools", "charts", "tables", "qr-code", "gantt", "svg", "token-efficient"]
+keywords = ["ai-agents", "llm", "mcp", "tools", "charts", "tables", "qr-code", "gantt", "diagram", "flowchart", "drawio", "svg", "token-efficient"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",

@@ -1,6 +1,6 @@
 # Jigstore: prompt for agents that use it
 
-Paste this into your agent's instructions. It is about 230 tokens.
+Paste this into your agent's instructions. It is about 270 tokens.
 
 Use these CLI tools instead of generating the output yourself. They are cheaper and deterministic.
 
@@ -15,4 +15,6 @@ Use these CLI tools instead of generating the output yourself. They are cheaper 
   `"group":"Region"` for subtotals.
 - Timelines and Gantt charts: `jigstore timeline '{"tasks":[{"name":"Build","start":"2026-01-05","end":"2026-02-01"}]}' -o plan.png`.
 - QR codes: `jigstore qr '{"url":"https://..."}' -o qr.png` (or `"text"`, or `"wifi":{"ssid":..,"password":..}`).
+- Flowcharts and architecture diagrams: `jigstore diagram '{"edges":["A -> B -> C",["B","D","no"]]}' -o flow.png`
+  (layout is automatic; `-o flow.drawio` for an editable draw.io file).
 - On `error:` read the message, fix the spec, retry once.
