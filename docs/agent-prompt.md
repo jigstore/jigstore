@@ -1,6 +1,6 @@
 # Jigstore: prompt for agents that use it
 
-Paste this into your agent's instructions. It is about 270 tokens.
+Paste this into your agent's instructions, or run `jigstore prompt` to print it for the version you have installed. It is about 270 tokens.
 
 Use these CLI tools instead of generating the output yourself. They are cheaper and deterministic.
 

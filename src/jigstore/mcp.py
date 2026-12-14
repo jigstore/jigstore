@@ -123,7 +123,28 @@ def call_chart(args: dict, ctx: dict | None = None) -> list:
 
 # "chart" stays callable for configs written before the single "jig" tool; it is not listed.
 HANDLERS = {"jig": call_jig, "chart": call_chart}
-INSTRUCTIONS = "Call jig with a short JSON spec instead of writing charts, tables or other files yourself."
+# One line per built-in jig on when to use it. Sent once at connect time, not on every turn,
+# so it can say more than the tool description, which has a 150 token budget.
+WHEN = {
+    "chart": "numbers to compare or trend: bar, line, pie, waterfall, funnel, heatmap and more, as SVG or PNG",
+    "table": "rows of data with totals or money and percent formats; Markdown comes back inline",
+    "qr": "a link, text or Wi-Fi login as a scannable QR code",
+    "timeline": "tasks with dates: a project plan, Gantt chart or roadmap",
+    "diagram": "a flowchart, pipeline or architecture diagram from nodes and edges; .drawio output is editable",
+}
+
+
+def _instructions() -> str:
+    from .registry import BUILTIN
+
+    lines = [f"- {j.name}: {WHEN.get(j.name, j.summary)}" for j in BUILTIN]
+    return (
+        "Call the jig tool with a short JSON spec instead of writing charts, tables or other files yourself. "
+        "Pick the jig by what is needed:\n" + "\n".join(lines) + "\nA bad spec returns the full format to retry with."
+    )
+
+
+INSTRUCTIONS = _instructions()
 
 
 class Toolset:

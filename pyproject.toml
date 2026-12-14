@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jigstore"
-version = "0.4.0"
+version = "0.5.0"
 description = "Deterministic tools for AI agents: write a short spec instead of generating the output."
 readme = "README.md"
 license = "MIT"
@@ -45,7 +45,7 @@ Changelog = "https://github.com/jigstore/jigstore/blob/main/CHANGELOG.md"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"*" = ["USAGE.md", "py.typed"]
+"*" = ["USAGE.md", "py.typed", "PROMPT.md", "SKILL.md"]
 
 [tool.ruff]
 line-length = 120

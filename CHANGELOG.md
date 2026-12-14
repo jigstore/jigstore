@@ -6,6 +6,18 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-14
+
+### Added
+
+- `jigstore prompt` prints the agent prompt for the installed version. `docs/agent-prompt.md`
+  contains the same text, and a test keeps them equal.
+- `jigstore skill -o <folder>` installs an Agent Skill (`<folder>/jigstore/SKILL.md`) that
+  loads only when a chart, table or diagram is requested. The skill ships in the package.
+- The MCP server's `instructions` now list each jig with when to use it. The tool schema is
+  unchanged and still under 150 tokens.
+- README: "Set it up from your agent" and a "Hosted API: coming soon" note.
+
 ## [0.4.0] - 2026-12-13
 
 ### Added

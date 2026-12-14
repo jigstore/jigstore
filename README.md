@@ -43,6 +43,9 @@ time, with no browser and no install beyond `pip`.
 | `qr` | A Wi-Fi code for an office poster. A check-in code in an event invite. A link code printed in a PDF report |
 | `diagram` | A flowchart in a Slack reply. A pipeline diagram in an emailed report. An architecture diagram in a README that CI rebuilds. `.drawio` when a person wants to polish it in draw.io |
 
+> **Hosted API: coming soon.** The package on this page is fully featured and free to use
+> locally. A hosted version is planned. See [jigstore.dev](https://jigstore.dev).
+
 ## Install
 
 ```sh
@@ -227,7 +230,7 @@ easy to get wrong by hand.
 
 ## Using it from an agent
 
-**Shell access (cheapest).** Copy [`docs/agent-prompt.md`](https://github.com/jigstore/jigstore/blob/main/docs/agent-prompt.md) into your agent's instructions,
+**Shell access (cheapest).** Run `jigstore prompt` or copy [`docs/agent-prompt.md`](https://github.com/jigstore/jigstore/blob/main/docs/agent-prompt.md) into your agent's instructions,
 or let the agent run `jigstore docs chart` or `jigstore docs table` when it needs the
 spec format (about 250 tokens each). Nothing is loaded into context until it's used.
 
@@ -255,6 +258,23 @@ written only inside it.
 
 The server has no dependencies and supports both the 2026-07-28 stateless MCP protocol
 and the older `initialize` handshake (2024-11-05 to 2025-11-25).
+
+## Set it up from your agent
+
+Give your agent this one sentence:
+
+> Run `uvx jigstore prompt` and add its output to your instructions.
+
+`jigstore prompt` prints the prompt (about 270 tokens) for the version you have installed,
+so the spec formats always match. Agents that support Agent Skills can load it only when
+someone asks for a chart, table or diagram:
+
+```bash
+uvx jigstore skill -o .claude/skills   # writes .claude/skills/jigstore/SKILL.md
+```
+
+Use the skills folder your agent reads. For MCP clients, the server also tells the agent
+when to use each jig as soon as it connects.
 
 ## Adding a jig
 

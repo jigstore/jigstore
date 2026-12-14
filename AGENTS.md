@@ -85,7 +85,8 @@ Run all three before you finish. There is no build step.
    free when `formats` includes `"svg"`.
 3. Add examples in `scripts/build_examples.py`, tests, and fuzz coverage. `test_registry`
    runs `check_jig()` on every built-in jig.
-4. Update `README.md`, `docs/agent-prompt.md` and `CHANGELOG.md`.
+4. Update `README.md`, `CHANGELOG.md`, the prompt (`src/jigstore/PROMPT.md`, copied into `docs/agent-prompt.md`
+   and `SKILL.md`) and add a "when to use it" line to `WHEN` in `src/jigstore/mcp.py`.
 
 Read `CONTRIBUTING.md` first: new jigs need an issue agreeing on the spec format.
 
