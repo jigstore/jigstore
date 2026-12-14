@@ -21,6 +21,22 @@ def _read_spec(arg: str) -> str:
     return arg
 
 
+def agent_file(name: str) -> str:
+    from importlib import resources
+
+    return resources.files("jigstore").joinpath(name).read_text(encoding="utf-8")
+
+
+def install_skill(folder: str) -> str:
+    """Write the Agent Skill to <folder>/jigstore/SKILL.md and return that path."""
+    d = os.path.join(folder, "jigstore")
+    os.makedirs(d, exist_ok=True)
+    path = os.path.join(d, "SKILL.md")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(agent_file("SKILL.md"))
+    return path
+
+
 def main(argv=None) -> int:
     from .registry import PLUGIN_ERRORS, jigs
 
@@ -32,6 +48,9 @@ def main(argv=None) -> int:
     sub.add_parser("mcp", help="run the MCP server on stdio")
     d = sub.add_parser("docs", help="print a jig's compact usage")
     d.add_argument("tool", choices=sorted(all_jigs))
+    sub.add_parser("prompt", help="print the prompt to give an agent that uses jigstore")
+    k = sub.add_parser("skill", help="install the jigstore Agent Skill into a skills folder")
+    k.add_argument("-o", "--out", default=".claude/skills", help="skills folder (default .claude/skills)")
     for j in all_jigs.values():
         p = sub.add_parser(j.name, help=j.summary.split(" -> ")[0])
         p.add_argument("spec", help="JSON string, @file.json, or - for stdin")
@@ -59,6 +78,16 @@ def main(argv=None) -> int:
         from .mcp import serve
 
         return serve()
+    if a.cmd == "prompt":
+        print(agent_file("PROMPT.md"), end="")
+        return 0
+    if a.cmd == "skill":
+        try:
+            print(install_skill(a.out))
+        except OSError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        return 0
     if a.cmd == "docs":
         print(all_jigs[a.tool].docs(), end="")
         return 0
