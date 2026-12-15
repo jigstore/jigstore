@@ -9,15 +9,21 @@
 
 [![ci](https://github.com/jigstore/jigstore/actions/workflows/ci.yml/badge.svg)](https://github.com/jigstore/jigstore/actions/workflows/ci.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/jigstore/jigstore/blob/main/LICENSE)
-[![Sponsor](https://img.shields.io/badge/sponsor-GitHub%20Sponsors-ea4aaa.svg)](https://github.com/sponsors/ankit22sharma)
-[![Buy me a coffee](https://img.shields.io/badge/buy%20me%20a%20coffee-support-e8590c.svg)](https://buymeacoffee.com/ankit22sharma)
 
-Ready-made tools for AI agents. In a workshop, a jig lets you repeat a precise job every
-time without redoing the setup. Jigstore does the same for agents: instead of having a
-model generate an SVG, a chart script or a document token by token, the agent writes a
-short spec and a deterministic tool does the rest. The output is the same every time,
-the model writes about 20 times fewer tokens, and the result arrives in under a second
-instead of 5 to 30 seconds of streaming.
+Tools your AI agent calls instead of writing the output. The agent sends a short JSON spec and gets back a finished chart, table, QR code, timeline or diagram as SVG or PNG. The same spec gives the same file every time, and a render takes under 1 ms. On diagrams the spec used 89 to 92% fewer tokens than hand-written SVG.
+
+```sh
+pip install jigstore
+jigstore chart '{"type":"bar","data":{"North":12,"South":9}}' -o sales.png
+```
+
+![bar](https://raw.githubusercontent.com/jigstore/jigstore/main/examples/bar.svg)
+
+PNG output needs `pip install "jigstore[png]"`. More install options are under [Install](#install).
+
+## What is a jig
+
+In a workshop, a jig lets you repeat a precise job every time without redoing the setup. Jigstore does the same for agents: instead of having a model generate an SVG, a chart script or a document token by token, the agent writes a short spec and a deterministic tool does the rest.
 
 Each tool is a jig in this catalog.
 
@@ -44,7 +50,7 @@ time, with no browser and no install beyond `pip`.
 | `diagram` | A flowchart in a Slack reply. A pipeline diagram in an emailed report. An architecture diagram in a README that CI rebuilds. `.drawio` when a person wants to polish it in draw.io |
 
 > **Hosted API: coming soon.** The package on this page is fully featured and free to use
-> locally. A hosted version is planned. See [jigstore.dev](https://jigstore.dev).
+> locally. Free keys for the hosted version are coming soon. See [jigstore.dev](https://jigstore.dev).
 
 ## Install
 
