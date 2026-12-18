@@ -37,7 +37,7 @@ Run all three before you finish. There is no build step.
 | `src/jigstore/qr/render.py` | the qr jig: `text`, `url` or `wifi` in, SVG out |
 | `src/jigstore/timeline/render.py` | the timeline jig: tasks with dates in, Gantt chart SVG out (uses `chart/dates.py` and `Canvas`) |
 | `src/jigstore/diagram/render.py` | the diagram jig: nodes and edges in, layered auto layout, SVG or `.drawio` out (`layout()` is pure and shared by both) |
-| `src/jigstore/blueprint/` | the blueprint jig. `render.py` checks the spec and writes the header; `patterns.py` has the patterns and the shared `private_bucket()` and `cmk()` helpers; `model.py` is the neutral resource model and the IAM wildcard rule; `terraform.py` and `cfn.py` are the emitters; `check.py` is the pure-Python structural checks the tests use |
+| `src/jigstore/blueprint/` | the blueprint jig. `render.py` checks the spec and writes the header; `patterns.py` has the patterns and the shared `private_bucket()` and `cmk()` helpers; `model.py` is the neutral resource model and the IAM wildcard rule; `terraform.py`, `cfn.py` and `cdk.py` are the emitters; `check.py` is the pure-Python structural checks the tests use |
 | `tests/golden/blueprint/` | one rendered file per pattern case and format. Refresh with `JIGSTORE_UPDATE_GOLDEN=1`, then read the diff |
 | `examples/diagrams.json` | diagram examples (flowchart, architecture, pipeline) |
 | `src/jigstore/registry.py` | the jig registry: a `Jig` record per jig (`BUILTIN`), plugins from the `jigstore.jigs` entry point, `jigs()`, `get()`. The CLI, MCP server and hosted service read it |
@@ -72,7 +72,7 @@ Run all three before you finish. There is no build step.
 1. Write `def _mypattern(name, params) -> Plan` in `blueprint/patterns.py` from neutral resources
    (`bucket`, `queue`, `table`, ...). Reuse `private_bucket()` and `cmk()`. Add a `Pattern(...)` with a
    `P(...)` rule for every param: a regex or enum for text, bounds for numbers.
-2. A new resource kind needs an entry in both `terraform.py` and `cfn.py`, and in `check.py`.
+2. A new resource kind needs an entry in `terraform.py`, `cfn.py` and `cdk.py`, and in `check.py`. The CDK text is not compiled in tests: `node --experimental-strip-types --check` on a golden `.ts` file checks the syntax, and `check_cdk` checks the structure.
 3. Add a case to `CASES` in `tests/test_blueprint.py`, refresh the golden files, and read them.
 4. No `Action: *`, no `Resource: *` (a KMS key policy is the one exception), and every bucket and queue needs
    a TLS-only policy. `check_plan` enforces this on every render.

@@ -1,4 +1,4 @@
-"""Blueprint jig: {"pattern", "name", "target", "params"} in, Terraform or CloudFormation text out.
+"""Blueprint jig: {"pattern", "name", "target", "params"} in, Terraform, CloudFormation or CDK text out.
 
 The spec is checked first (strict options, a name rule, per-param rules, no quote-like characters
 anywhere). The pattern expands to a neutral plan, `check_plan` enforces the security rules on it,
@@ -14,12 +14,13 @@ from dataclasses import dataclass
 
 from .. import __version__
 from ..chart.render import SpecError, _load, check_options, suggest
+from .cdk import CDK_MIN, emit_cdk
 from .cfn import template, to_json, to_yaml
 from .model import Plan, check_name, check_plan, scan_strings
 from .patterns import PATTERNS
 from .terraform import emit_terraform
 
-OUTPUTS = ("tf", "yaml", "json")  # "ts" (aws-cdk) joins in the next release
+OUTPUTS = ("tf", "yaml", "json", "ts")
 OPTIONS = frozenset("pattern name target params".split())
 TARGETS = {"aws-terraform": ("tf",), "aws-cfn": ("yaml", "json"), "aws-cdk": ("ts",)}
 DEFAULT_TARGET = "aws-terraform"
@@ -37,9 +38,9 @@ class Norm:
 
 def listing() -> str:
     """Patterns and their params, small enough to read instead of the docs."""
-    lines = ['blueprint: {"pattern": ..., "name": ..., "target": "aws-terraform|aws-cfn", "params": {...}}']
+    lines = ['blueprint: {"pattern": ..., "name": ..., "target": "aws-terraform|aws-cfn|aws-cdk", "params": {...}}']
     lines += [f"{p.name}: {p.line()}" for p in PATTERNS.values()]
-    lines.append("* means required. Output goes to a file (-o x.tf, x.yaml or x.json).")
+    lines.append("* means required. Output goes to a file (-o x.tf, x.yaml, x.json or x.ts).")
     return "\n".join(lines)
 
 
@@ -56,7 +57,7 @@ def list_if_empty(spec):
 def format_for(spec) -> str:
     """The output format a spec asks for when none is given: from its target, else Terraform."""
     try:
-        return "yaml" if _load(spec).get("target") == "aws-cfn" else "tf"
+        return {"aws-cfn": "yaml", "aws-cdk": "ts"}.get(_load(spec).get("target"), "tf")
     except SpecError:
         return "tf"
 
@@ -76,11 +77,9 @@ def normalize(spec, fmt: str) -> Norm:
     name = check_name(s.get("name"))
     target = s.get("target")
     if target is None:
-        target = "aws-terraform" if fmt == "tf" else "aws-cfn"
+        target = {"tf": "aws-terraform", "ts": "aws-cdk"}.get(fmt, "aws-cfn")
     if not isinstance(target, str) or target not in TARGETS:
         raise SpecError(f'"target" must be one of: {", ".join(TARGETS)}{suggest(target, TARGETS)}')
-    if target == "aws-cdk":
-        raise SpecError("target aws-cdk is not available yet; use aws-terraform or aws-cfn")
     if fmt not in TARGETS[target]:
         want = " or ".join(f".{f}" for f in TARGETS[target])
         raise SpecError(f"target {target} writes {want}, not .{fmt}")
@@ -110,6 +109,10 @@ def header_lines(n: Norm, plan: Plan) -> list:
             if n.target == "aws-terraform"
             else "Deploy this stack in us-east-1: CloudFront certificates must live there."
         )
+    if n.target == "aws-cdk":
+        lines.append(
+            f"For aws-cdk-lib 2, version {CDK_MIN} or newer. Save as lib/{n.name}-stack.ts. Not compiled by jigstore."
+        )
     return lines
 
 
@@ -131,6 +134,8 @@ def render_blueprint(spec, fmt="tf", base_dir=None) -> str:
     lines = header_lines(n, plan)
     if n.fmt == "tf":
         return emit_terraform(plan, "\n".join(f"# {ln}" for ln in lines) + "\n")
+    if n.fmt == "ts":
+        return emit_cdk(plan, n.name, "\n".join(f"// {ln}" for ln in lines) + "\n")
     meta = {
         "Generator": f"jigstore blueprint {__version__}",
         "Pattern": n.pattern,

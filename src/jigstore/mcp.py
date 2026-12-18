@@ -136,7 +136,7 @@ WHEN = {
     "table": "rows of data with totals or money and percent formats; Markdown comes back inline",
     "qr": "a link, text or Wi-Fi login as a scannable QR code",
     "timeline": "tasks with dates: a project plan, Gantt chart or roadmap",
-    "blueprint": "Terraform or CloudFormation for a bucket, static site, queue or table; spec {} lists patterns",
+    "blueprint": "Terraform, CloudFormation or CDK for common AWS patterns; spec {} lists them",
     "diagram": "a flowchart, pipeline or architecture diagram from nodes and edges; .drawio output is editable",
 }
 

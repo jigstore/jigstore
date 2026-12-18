@@ -25,6 +25,15 @@ TYPES = {
     "certificate": "AWS::CertificateManager::Certificate",
     "distribution": "AWS::CloudFront::Distribution",
     "dns_alias": "AWS::Route53::RecordSet",
+    "topic": "AWS::SNS::Topic",
+    "topic_policy": "AWS::SNS::TopicPolicy",
+    "subscription": "AWS::SNS::Subscription",
+    "log_group": "AWS::Logs::LogGroup",
+    "iam_role": "AWS::IAM::Role",
+    "oidc_provider": "AWS::IAM::OIDCProvider",
+    "lambda": "AWS::Lambda::Function",
+    "http_api": "AWS::ApiGatewayV2::Api",
+    "budget": "AWS::Budgets::Budget",
 }
 GETATT = {
     ("kms_key", "arn"): "Arn",
@@ -35,9 +44,13 @@ GETATT = {
     ("oac", "id"): "Id",
     ("cf_function", "arn"): "FunctionMetadata.FunctionARN",
     ("distribution", "domain"): "DomainName",
+    ("log_group", "arn"): "Arn",
+    ("iam_role", "arn"): "Arn",
+    ("lambda", "arn"): "Arn",
+    ("oidc_provider", "arn"): "Arn",
 }
 REF_IDS = {("kms_key", "id"), ("bucket", "id"), ("queue", "id"), ("table", "id"), ("certificate", "arn")}
-REF_IDS |= {("distribution", "id")}
+REF_IDS |= {("distribution", "id"), ("topic", "arn"), ("topic", "id"), ("iam_role", "id")}
 CLOUDFRONT_ZONE = "Z2FDTNDATAQYW2"
 CACHING_OPTIMIZED = "658327ea-f89d-4fab-a63d-7e88639e58f6"
 
@@ -49,7 +62,7 @@ def logical_id(name: str) -> str:
 def conv(v, by_name):
     """Neutral value to template value."""
     if isinstance(v, Pseudo):
-        return {"Ref": "AWS::AccountId"}
+        return {"Ref": "AWS::Region" if v.what == "region" else "AWS::AccountId"}
     if isinstance(v, Ref):
         res = by_name[v.res]
         lid = logical_id(res.name)
@@ -197,6 +210,70 @@ def _distribution(p) -> dict:
     return {"DistributionConfig": cfg}
 
 
+def _lambda(p) -> dict:
+    code = p["code"]
+    if "stub" in code:
+        zip_file = {"ZipFile": code["stub"][1]}
+    else:
+        zip_file = {"S3Bucket": code["bucket"], "S3Key": code["key"]}
+    return {
+        "FunctionName": p["name"],
+        "Role": p["role"],
+        "Runtime": p["runtime"],
+        "Handler": p["handler"],
+        "MemorySize": p["memory"],
+        "Timeout": p["timeout"],
+        "Code": zip_file,
+    }
+
+
+def _http_api(r: Resource) -> dict:
+    """The API plus its integration, route, stage and invoke permission: five template entries."""
+    p, lid = r.props, logical_id(r.name)
+    api = {"Ref": lid}
+    arn = ["arn:aws:execute-api:", Pseudo("region"), ":", Pseudo(), ":", api, "/*"]
+    return {
+        "": {"Type": TYPES["http_api"], "Properties": {"Name": p["name"], "ProtocolType": "HTTP"}},
+        "Integration": {
+            "Type": "AWS::ApiGatewayV2::Integration",
+            "Properties": {
+                "ApiId": api,
+                "IntegrationType": "AWS_PROXY",
+                "IntegrationUri": p["lambda"],
+                "PayloadFormatVersion": "2.0",
+            },
+        },
+        "Route": {
+            "Type": "AWS::ApiGatewayV2::Route",
+            "Properties": {
+                "ApiId": api,
+                "RouteKey": "$default",
+                "Target": {"Fn::Join": ["", ["integrations/", {"Ref": lid + "Integration"}]]},
+                "AuthorizationType": p["auth"],
+            },
+        },
+        "Stage": {
+            "Type": "AWS::ApiGatewayV2::Stage",
+            "Properties": {
+                "ApiId": api,
+                "StageName": "$default",
+                "AutoDeploy": True,
+                "DefaultRouteSettings": {"ThrottlingBurstLimit": p["burst"], "ThrottlingRateLimit": p["rate"]},
+                "AccessLogSettings": {"DestinationArn": p["access_log"], "Format": p["access_format"]},
+            },
+        },
+        "Permission": {
+            "Type": "AWS::Lambda::Permission",
+            "Properties": {
+                "Action": "lambda:InvokeFunction",
+                "FunctionName": p["lambda"],
+                "Principal": "apigateway.amazonaws.com",
+                "SourceArn": Join(tuple(arn)),
+            },
+        },
+    }
+
+
 def resource_entry(r: Resource) -> dict:
     p, k = r.props, r.kind
     entry: dict = {"Type": TYPES[k]}
@@ -248,15 +325,65 @@ def resource_entry(r: Resource) -> dict:
             "Type": p["rtype"],
             "AliasTarget": {"DNSName": p["target"], "HostedZoneId": CLOUDFRONT_ZONE},
         }
+    elif k == "topic":
+        props = {"TopicName": p["name"], "KmsMasterKeyId": p["kms"]}
+    elif k == "topic_policy":
+        props = {"Topics": [p["topic"]], "PolicyDocument": _policy(p["statements"])}
+    elif k == "subscription":
+        props = {"TopicArn": p["topic"], "Protocol": "sqs", "Endpoint": p["queue"], "RawMessageDelivery": False}
+    elif k == "log_group":
+        props = {"LogGroupName": p["name"], "RetentionInDays": p["days"]}
+    elif k == "iam_role":
+        props = {
+            "RoleName": p["name"],
+            "MaxSessionDuration": 3600,
+            "AssumeRolePolicyDocument": _policy(p["trust"]),
+            "Policies": [{"PolicyName": p["policy_name"], "PolicyDocument": _policy(p["statements"])}],
+        }
+    elif k == "oidc_provider":
+        props = {
+            "Url": "https://" + p["host"],
+            "ClientIdList": ["sts.amazonaws.com"],
+            "ThumbprintList": [p["thumbprint"]],
+        }
+    elif k == "lambda":
+        props = _lambda(p)
+        entry["DependsOn"] = logical_id(p["log_group"])
+    elif k == "http_api":
+        return _http_api(r)
+    elif k == "budget":
+        props = {
+            "Budget": {
+                "BudgetName": p["name"],
+                "BudgetType": "COST",
+                "TimeUnit": "MONTHLY",
+                "BudgetLimit": {"Amount": p["limit"], "Unit": "USD"},
+            },
+            "NotificationsWithSubscribers": [
+                {
+                    "Notification": {
+                        "NotificationType": kind,
+                        "ComparisonOperator": "GREATER_THAN",
+                        "Threshold": pct,
+                        "ThresholdType": "PERCENTAGE",
+                    },
+                    "Subscribers": [{"SubscriptionType": "EMAIL", "Address": p["email"]}],
+                }
+                for kind, pct in (("ACTUAL", 80), ("FORECASTED", 100))
+            ],
+        }
     else:
         raise SpecError(f"internal: no CloudFormation emitter for {k}")
     entry["Properties"] = props
-    return entry
+    return {"": entry}
 
 
 def template(plan, description: str, meta: dict) -> dict:
     by_name = {r.name: r for r in plan.resources}
-    resources = {logical_id(r.name): conv(resource_entry(r), by_name) for r in plan.resources}
+    resources = {}
+    for r in plan.resources:
+        for suffix, entry in resource_entry(r).items():
+            resources[logical_id(r.name) + suffix] = conv(entry, by_name)
     return {
         "AWSTemplateFormatVersion": "2010-09-09",
         "Description": description,
