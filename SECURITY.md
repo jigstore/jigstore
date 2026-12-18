@@ -40,7 +40,7 @@ In scope for reports:
 - Blueprint (beta): a wrong or unsafe default in generated Terraform, CloudFormation, CDK or Bicep, for example a bucket that is public by default, a wildcard permission, or a setting that quietly turns off encryption or TLS.
 - Blueprint (beta): a spec that injects text into the generated file, such as a name or param that ends a string or adds a resource.
 
-Blueprint output is a starting point and is not a security review of your account. Reviewing it before you deploy is still your job. A report that the output does not fit your setup belongs in a [beta feedback issue](https://github.com/jigstore/jigstore/issues/new?template=beta_feedback.yml), not here.
+Blueprint output is a starting point, and you review it for your account before you deploy. If the output does not fit your setup, a [beta feedback issue](https://github.com/jigstore/jigstore/issues/new?template=beta_feedback.yml) is the right place.
 
 ## How the project protects itself
 
