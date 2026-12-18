@@ -6,6 +6,14 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Checked
+
+- blueprint output was checked with real tools, offline, on 18 December 2026. All 26 CDK examples pass
+  `tsc --noEmit` (TypeScript 5.9.3) and synthesize with aws-cdk-lib 2.200.0 and 2.279.0. The AWS and Google Cloud
+  Terraform examples pass `plan` with OpenTofu 1.13.12 (AWS provider 5.100.0 and 6.75.0, Google provider 6.50.0).
+  The Azure Terraform examples pass `validate` only. The Bicep examples build with Bicep CLI 0.50.24. No output
+  changed. Nothing has been deployed, so blueprint stays in beta.
+
 ## [0.6.0b1] - 2026-12-18
 
 Pre-release. Install with `pip install --pre jigstore`. A plain `pip install jigstore` still gets 0.5.0.
