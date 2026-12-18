@@ -78,7 +78,15 @@ jobs:
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_wrapper: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
       - run: pip install cfn-lint==1.64.0
+      - name: node syntax check of the CDK files
+        run: |
+          for f in tests/golden/blueprint/*.ts; do
+            node --experimental-strip-types --check "$f" || exit 1
+          done
       - name: cfn-lint
         run: cfn-lint tests/golden/blueprint/*.yaml
       - name: terraform validate

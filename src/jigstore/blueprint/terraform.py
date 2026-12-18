@@ -9,7 +9,8 @@ from __future__ import annotations
 import re
 
 from ..chart.render import SpecError
-from .model import Join, Pseudo, Ref, Resource
+from .cfn import camel_keys, container_def
+from .model import Az, Join, Pseudo, Ref, Resource
 
 TYPES = {
     "kms_key": "aws_kms_key",
@@ -25,6 +26,18 @@ TYPES = {
     "lambda": "aws_lambda_function",
     "oidc_provider": "aws_iam_openid_connect_provider",
     "http_api": "aws_apigatewayv2_api",
+    "vpc": "aws_vpc",
+    "subnet": "aws_subnet",
+    "route_table": "aws_route_table",
+    "igw": "aws_internet_gateway",
+    "eip": "aws_eip",
+    "nat": "aws_nat_gateway",
+    "security_group": "aws_security_group",
+    "db_subnet_group": "aws_db_subnet_group",
+    "db_param_group": "aws_db_parameter_group",
+    "ecs_cluster": "aws_ecs_cluster",
+    "task_def": "aws_ecs_task_definition",
+    "bucket_policy": "aws_s3_bucket_policy",
 }
 ATTRS = {
     ("kms_key", "arn"): "arn",
@@ -49,6 +62,19 @@ ATTRS = {
     ("lambda", "arn"): "arn",
     ("oidc_provider", "arn"): "arn",
     ("http_api", "execution_arn"): "execution_arn",
+    ("vpc", "id"): "id",
+    ("subnet", "id"): "id",
+    ("route_table", "id"): "id",
+    ("igw", "id"): "id",
+    ("nat", "id"): "id",
+    ("eip", "alloc"): "allocation_id",
+    ("security_group", "id"): "id",
+    ("db_subnet_group", "name"): "name",
+    ("db_param_group", "name"): "name",
+    ("ecs_cluster", "id"): "id",
+    ("task_def", "arn"): "arn",
+    ("log_group", "name"): "name",
+    ("bucket_policy", "id"): "id",
 }
 ACCOUNT = "data.aws_caller_identity.current.account_id"
 REGION = "data.aws_region.current.id"  # the region name; `id` works in provider 5 and 6, `name` is deprecated in 6
@@ -72,6 +98,7 @@ class Ctx:
         self.by_name = by_name
         self.uses_account = False
         self.uses_region = False
+        self.uses_azs = False
 
     def ref(self, r: Ref) -> str:
         res = self.by_name[r.res]
@@ -91,12 +118,18 @@ class Ctx:
         self.uses_account = True
         return ACCOUNT
 
+    def az(self, a: Az) -> str:
+        self.uses_azs = True
+        return f"data.aws_availability_zones.available.names[{a.index}]"
+
     def part(self, p) -> str:
         """One piece of a template string, without the quotes."""
         if isinstance(p, str):
             return q(p)[1:-1]
         if isinstance(p, Pseudo):
             return "${" + self.pseudo(p) + "}"
+        if isinstance(p, Az):
+            return "${" + self.az(p) + "}"
         if isinstance(p, Ref):
             return "${" + self.ref(p) + "}"
         raise SpecError("internal: bad template part")
@@ -119,6 +152,8 @@ def val(v, cx: Ctx, ind: int = 0) -> str:
         return cx.ref(v)
     if isinstance(v, Pseudo):
         return cx.pseudo(v)
+    if isinstance(v, Az):
+        return cx.az(v)
     if isinstance(v, Join):
         return '"' + "".join(cx.part(p) for p in v.parts) + '"'
     if isinstance(v, (list, tuple)):
@@ -327,10 +362,13 @@ def _emit(r: Resource, by_name) -> list:
         sub = resource("aws_sns_topic_subscription", n).a("topic_arn", p["topic"]).a("protocol", "sqs")
         return [sub.a("endpoint", p["queue"]).a("raw_message_delivery", False)]
     if k == "log_group":
-        return [resource("aws_cloudwatch_log_group", n).a("name", p["name"]).a("retention_in_days", p["days"])]
+        b = resource("aws_cloudwatch_log_group", n).a("name", p["name"]).a("retention_in_days", p["days"])
+        return [b.a("kms_key_id", p.get("kms"))]
     if k == "iam_role":
         role = resource("aws_iam_role", n).a("name", p["name"]).a("max_session_duration", 3600)
         role.a("assume_role_policy", _policy(p["trust"]))
+        if not p["statements"]:
+            return [role]
         pol = resource("aws_iam_role_policy", n).a("name", p["policy_name"]).a("role", Ref(n, "id"))
         return [role, pol.a("policy", _policy(p["statements"]))]
     if k == "oidc_provider":
@@ -348,7 +386,120 @@ def _emit(r: Resource, by_name) -> list:
             note.a("threshold_type", "PERCENTAGE").a("notification_type", kind)
             b.b(note.a("subscriber_email_addresses", [p["email"]]))
         return [b]
+    out = _network(r) or _services(r)
+    if out is not None:
+        return out
     raise SpecError(f"internal: no Terraform emitter for {k}")
+
+
+def tags(name) -> dict:
+    return {"Name": name}
+
+
+def _depends(names) -> Raw:
+    return Raw("[" + ", ".join(names) + "]")
+
+
+def _network(r: Resource):
+    p, n, k = r.props, r.name, r.kind
+    if k == "vpc":
+        b = resource("aws_vpc", n).a("cidr_block", p["cidr"]).a("enable_dns_support", True)
+        return [b.a("enable_dns_hostnames", True).a("tags", tags(p["name"]))]
+    if k == "subnet":
+        b = resource("aws_subnet", n).a("vpc_id", p["vpc"]).a("cidr_block", p["cidr"]).a("availability_zone", p["az"])
+        return [b.a("map_public_ip_on_launch", False).a("tags", tags(p["name"]))]
+    if k == "route_table":
+        return [resource("aws_route_table", n).a("vpc_id", p["vpc"]).a("tags", tags(p["name"]))]
+    if k == "rt_assoc":
+        return [resource("aws_route_table_association", n).a("subnet_id", p["subnet"]).a("route_table_id", p["rt"])]
+    if k == "igw":
+        return [resource("aws_internet_gateway", n).a("vpc_id", p["vpc"]).a("tags", tags(p["name"]))]
+    if k in ("eip", "nat"):
+        wait = _depends([f"aws_internet_gateway.{p['after'].res}"])
+        if k == "eip":
+            return [resource("aws_eip", n).a("domain", "vpc").a("tags", tags(p["name"])).a("depends_on", wait)]
+        b = resource("aws_nat_gateway", n).a("allocation_id", p["eip"]).a("subnet_id", p["subnet"])
+        return [b.a("tags", tags(p["name"])).a("depends_on", wait)]
+    if k == "route":
+        b = resource("aws_route", n).a("route_table_id", p["rt"]).a("destination_cidr_block", p["dest"])
+        return [b.a("gateway_id" if p["via"] == "igw" else "nat_gateway_id", p["target"])]
+    if k == "vpc_endpoint":
+        b = resource("aws_vpc_endpoint", n).a("vpc_id", p["vpc"]).a("service_name", p["service"])
+        return [b.a("vpc_endpoint_type", "Gateway").a("route_table_ids", p["rts"])]
+    if k == "default_sg":
+        return [
+            resource("aws_default_security_group", n).a("vpc_id", p["vpc"])
+        ]  # no rules: this empties the default group
+    if k == "flow_log":
+        b = resource("aws_flow_log", n).a("vpc_id", p["vpc"]).a("traffic_type", "ALL")
+        b.a("log_destination_type", "cloud-watch-logs").a("log_destination", Ref(p["log_group"].res, "arn"))
+        return [b.a("iam_role_arn", p["role"]).a("max_aggregation_interval", 600)]
+    return None
+
+
+def _services(r: Resource):
+    p, n, k = r.props, r.name, r.kind
+    if k == "security_group":
+        b = resource("aws_security_group", n).a("name", p["name"]).a("description", p["description"])
+        b.a("vpc_id", p["vpc"])
+        for x in p["ingress"]:
+            blk = (
+                Blk("ingress")
+                .a("description", "from the client group")
+                .a("from_port", x["port"])
+                .a("to_port", x["port"])
+            )
+            b.b(blk.a("protocol", "tcp").a("security_groups", [x["source"]]))
+        for x in p["egress"]:
+            blk = Blk("egress").a("description", "outbound").a("from_port", x["port"]).a("to_port", x["port"])
+            b.b(blk.a("protocol", "tcp").a("cidr_blocks", [x["cidr"]]))
+        return [b]
+    if k == "db_subnet_group":
+        return [resource("aws_db_subnet_group", n).a("name", p["name"]).a("subnet_ids", p["subnets"])]
+    if k == "db_param_group":
+        b = resource("aws_db_parameter_group", n).a("name", p["name"]).a("family", p["family"])
+        for key, value in p["params"].items():
+            b.b(Blk("parameter").a("name", key).a("value", value).a("apply_method", "immediate"))
+        return [b]
+    if k == "db_instance":
+        b = resource("aws_db_instance", n).a("identifier", p["name"]).a("engine", "postgres")
+        b.a("engine_version", p["engine_version"]).a("instance_class", p["instance_class"])
+        b.a("allocated_storage", p["storage_gb"]).a("storage_type", "gp3").a("storage_encrypted", True)
+        b.a("kms_key_id", p["kms"]).a("db_name", p["db_name"]).a("username", "dbadmin")
+        b.a("manage_master_user_password", True).a("db_subnet_group_name", p["subnet_group"])
+        b.a("vpc_security_group_ids", [p["sg"]]).a("parameter_group_name", p["param_group"])
+        b.a("publicly_accessible", False).a("backup_retention_period", p["backup_days"]).a("multi_az", p["multi_az"])
+        b.a("deletion_protection", True).a("skip_final_snapshot", False).a(
+            "final_snapshot_identifier", f"{p['name']}-final"
+        )
+        b.a("copy_tags_to_snapshot", True).a("auto_minor_version_upgrade", True)
+        return [b.a("iam_database_authentication_enabled", True)]
+    if k == "ecs_cluster":
+        return [resource("aws_ecs_cluster", n).a("name", p["name"])]
+    if k == "task_def":
+        b = resource("aws_ecs_task_definition", n).a("family", p["family"]).a("cpu", str(p["cpu"]))
+        b.a("memory", str(p["memory"])).a("network_mode", "awsvpc").a("requires_compatibilities", ["FARGATE"])
+        b.a("execution_role_arn", p["exec_role"]).a("task_role_arn", p["task_role"])
+        b.a("container_definitions", ("jsonencode", [camel_keys(container_def(p))]))
+        return [b.a("depends_on", _depends([f"aws_cloudwatch_log_group.{x.res}" for x in p["after"]]))]
+    if k == "ecs_service":
+        b = resource("aws_ecs_service", n).a("name", p["name"]).a("cluster", p["cluster"])
+        b.a("task_definition", p["task_def"]).a("desired_count", p["count"]).a("launch_type", "FARGATE")
+        b.a("enable_execute_command", False)
+        b.b(Blk("deployment_circuit_breaker").a("enable", True).a("rollback", True))
+        net = Blk("network_configuration").a("subnets", p["subnets"]).a("security_groups", [p["sg"]])
+        b.b(net.a("assign_public_ip", p["public_ip"]))
+        return [b.a("depends_on", _depends([f"aws_cloudwatch_log_group.{x.res}" for x in p["after"]]))]
+    if k == "trail":
+        b = resource("aws_cloudtrail", n).a("name", p["name"]).a("s3_bucket_name", p["bucket"])
+        b.a("is_multi_region_trail", p["multi_region"]).a("include_global_service_events", True)
+        b.a("enable_log_file_validation", True).a("kms_key_id", p["kms"])
+        if p["data_buckets"]:
+            sel = Blk("event_selector").a("read_write_type", "All").a("include_management_events", True)
+            sel.b(Blk("data_resource").a("type", "AWS::S3::Object").a("values", [x + "/" for x in p["data_buckets"]]))
+            b.b(sel)
+        return [b.a("depends_on", _depends([f"aws_s3_bucket_policy.{x.res}" for x in p["after"]]))]
+    return None
 
 
 def _lambda(r: Resource) -> list:
@@ -462,4 +613,6 @@ def emit_terraform(plan, header: str) -> str:
         parts.append(Blk("data", q("aws_caller_identity"), q("current")).text(cx))
     if cx.uses_region:
         parts.append(Blk("data", q("aws_region"), q("current")).text(cx))
+    if cx.uses_azs:
+        parts.append(Blk("data", q("aws_availability_zones"), q("available")).a("state", "available").text(cx))
     return header + "\n" + "\n".join(parts) + "\n" + body

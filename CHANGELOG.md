@@ -21,6 +21,24 @@ All notable changes are listed here. The format follows
 - Registry: `Jig` has four optional fields for jigs whose text output is code: `file_first` (write a file
   instead of replying with the text), `format_for`, `brief` and `listing`. Other jigs are unchanged.
 - The MCP reply for a code jig is the file path plus three lines (what, cost, what to review).
+- blueprint patterns `vpc-private-subnets`, `rds-postgres`, `ecs-fargate-service` and `cloudtrail-baseline`
+  (12 in total), in Terraform, CloudFormation and CDK. `vpc-private-subnets` has no NAT gateway unless
+  `nat_gateway` is true. `rds-postgres` keeps the master password in Secrets Manager. `ecs-fargate-service`
+  has no public IP unless asked. `cloudtrail-baseline` writes the log bucket policy with `aws:SourceArn`.
+- A `paid` blueprint says `COST: paid` with its drivers in the file header, in the MCP reply and on stderr
+  of the CLI. The `ecr:GetAuthorizationToken` action may use `Resource *`, the one allowed wildcard besides
+  KMS key policies.
+- CI checks the syntax of every CDK golden file with `node --experimental-strip-types --check`.
+
+### Changed
+
+- `{}` lists pattern names and required params only; `{"pattern": "<name>"}` lists that pattern's params.
+  `USAGE.md` stays under its budget.
+- The `github-oidc-deploy-role` review line says `create_provider: true` fails if the account already has
+  the GitHub provider. The docs say only the `aws` partition is supported.
+
+### Added earlier in this release
+
 - The agent prompt and skill mention blueprint. The tool description is a little shorter, so the schema
   stays under its 150 token budget.
 

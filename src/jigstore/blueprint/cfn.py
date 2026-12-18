@@ -11,7 +11,7 @@ import json
 import re
 
 from ..chart.render import SpecError
-from .model import Join, Pseudo, Ref, Resource
+from .model import Az, Join, Pseudo, Ref, Resource
 
 TYPES = {
     "kms_key": "AWS::KMS::Key",
@@ -34,6 +34,24 @@ TYPES = {
     "lambda": "AWS::Lambda::Function",
     "http_api": "AWS::ApiGatewayV2::Api",
     "budget": "AWS::Budgets::Budget",
+    "vpc": "AWS::EC2::VPC",
+    "subnet": "AWS::EC2::Subnet",
+    "route_table": "AWS::EC2::RouteTable",
+    "rt_assoc": "AWS::EC2::SubnetRouteTableAssociation",
+    "igw": "AWS::EC2::InternetGateway",
+    "eip": "AWS::EC2::EIP",
+    "nat": "AWS::EC2::NatGateway",
+    "route": "AWS::EC2::Route",
+    "vpc_endpoint": "AWS::EC2::VPCEndpoint",
+    "flow_log": "AWS::EC2::FlowLog",
+    "security_group": "AWS::EC2::SecurityGroup",
+    "db_subnet_group": "AWS::RDS::DBSubnetGroup",
+    "db_param_group": "AWS::RDS::DBParameterGroup",
+    "db_instance": "AWS::RDS::DBInstance",
+    "ecs_cluster": "AWS::ECS::Cluster",
+    "task_def": "AWS::ECS::TaskDefinition",
+    "ecs_service": "AWS::ECS::Service",
+    "trail": "AWS::CloudTrail::Trail",
 }
 GETATT = {
     ("kms_key", "arn"): "Arn",
@@ -48,9 +66,13 @@ GETATT = {
     ("iam_role", "arn"): "Arn",
     ("lambda", "arn"): "Arn",
     ("oidc_provider", "arn"): "Arn",
+    ("eip", "alloc"): "AllocationId",
 }
 REF_IDS = {("kms_key", "id"), ("bucket", "id"), ("queue", "id"), ("table", "id"), ("certificate", "arn")}
 REF_IDS |= {("distribution", "id"), ("topic", "arn"), ("topic", "id"), ("iam_role", "id")}
+REF_IDS |= {("vpc", "id"), ("subnet", "id"), ("route_table", "id"), ("igw", "id"), ("nat", "id")}
+REF_IDS |= {("security_group", "id"), ("db_subnet_group", "name"), ("db_param_group", "name")}
+REF_IDS |= {("ecs_cluster", "id"), ("task_def", "arn"), ("log_group", "id"), ("bucket", "id")}
 CLOUDFRONT_ZONE = "Z2FDTNDATAQYW2"
 CACHING_OPTIMIZED = "658327ea-f89d-4fab-a63d-7e88639e58f6"
 
@@ -63,6 +85,8 @@ def conv(v, by_name):
     """Neutral value to template value."""
     if isinstance(v, Pseudo):
         return {"Ref": "AWS::Region" if v.what == "region" else "AWS::AccountId"}
+    if isinstance(v, Az):
+        return {"Fn::Select": [v.index, {"Fn::GetAZs": ""}]}
     if isinstance(v, Ref):
         res = by_name[v.res]
         lid = logical_id(res.name)
@@ -274,7 +298,225 @@ def _http_api(r: Resource) -> dict:
     }
 
 
+def tags(name: str) -> list:
+    return [{"Key": "Name", "Value": name}]
+
+
+def camel_keys(v):
+    """CloudFormation names (PascalCase, acronyms in capitals) to the lowerCamelCase of the CDK and ECS API."""
+    if isinstance(v, dict):
+        return {(_camel(k) if k[:1].isupper() else k): camel_keys(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [camel_keys(x) for x in v]
+    return v
+
+
+def _camel(key: str) -> str:
+    words = re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z0-9]+", key)
+    return words[0].lower() + "".join(w.capitalize() for w in words[1:])
+
+
+def container_def(p) -> dict:
+    return {
+        "Name": p["container"],
+        "Image": p["image"],
+        "Essential": True,
+        "ReadonlyRootFilesystem": p["readonly_root"],
+        "PortMappings": [{"ContainerPort": p["port"], "Protocol": "tcp"}],
+        "LogConfiguration": {
+            "LogDriver": "awslogs",
+            "Options": {
+                "awslogs-group": p["log_group"],
+                "awslogs-region": Pseudo("region"),
+                "awslogs-stream-prefix": p["container"],
+            },
+        },
+    }
+
+
+def _rules(rules, source_key: str) -> list:
+    return [
+        {
+            "IpProtocol": "tcp",
+            "FromPort": x["port"],
+            "ToPort": x["port"],
+            source_key: x["source" if "source" in x else "cidr"],
+        }
+        for x in rules
+    ]
+
+
+def _security_group(p) -> dict:
+    props = {"GroupName": p["name"], "GroupDescription": p["description"], "VpcId": p["vpc"]}
+    if p["ingress"]:
+        props["SecurityGroupIngress"] = _rules(p["ingress"], "SourceSecurityGroupId")
+    # without a rule CloudFormation keeps the allow-all outbound default; this one rule is the "no outbound" form
+    props["SecurityGroupEgress"] = (
+        _rules(p["egress"], "CidrIp")
+        if p["egress"]
+        else [{"IpProtocol": "-1", "CidrIp": "127.0.0.1/32", "Description": "no outbound traffic"}]
+    )
+    return props
+
+
+def _db_instance(p) -> dict:
+    props = {
+        "DBInstanceIdentifier": p["name"],
+        "Engine": "postgres",
+        "EngineVersion": p["engine_version"],
+        "DBInstanceClass": p["instance_class"],
+        "AllocatedStorage": str(p["storage_gb"]),
+        "StorageType": "gp3",
+        "StorageEncrypted": True,
+        "DBName": p["db_name"],
+        "MasterUsername": "dbadmin",
+        "ManageMasterUserPassword": True,
+        "DBSubnetGroupName": p["subnet_group"],
+        "VPCSecurityGroups": [p["sg"]],
+        "DBParameterGroupName": p["param_group"],
+        "PubliclyAccessible": False,
+        "BackupRetentionPeriod": p["backup_days"],
+        "MultiAZ": p["multi_az"],
+        "DeletionProtection": True,
+        "CopyTagsToSnapshot": True,
+        "AutoMinorVersionUpgrade": True,
+        "EnableIAMDatabaseAuthentication": True,
+    }
+    if p["kms"] is not None:
+        props["KmsKeyId"] = p["kms"]
+    return props
+
+
+def _task_def(p) -> dict:
+    return {
+        "Family": p["family"],
+        "Cpu": str(p["cpu"]),
+        "Memory": str(p["memory"]),
+        "NetworkMode": "awsvpc",
+        "RequiresCompatibilities": ["FARGATE"],
+        "ExecutionRoleArn": p["exec_role"],
+        "TaskRoleArn": p["task_role"],
+        "ContainerDefinitions": [container_def(p)],
+    }
+
+
+def _ecs_service(p) -> dict:
+    return {
+        "ServiceName": p["name"],
+        "Cluster": p["cluster"],
+        "TaskDefinition": p["task_def"],
+        "DesiredCount": p["count"],
+        "LaunchType": "FARGATE",
+        "EnableExecuteCommand": False,
+        "DeploymentConfiguration": {"DeploymentCircuitBreaker": {"Enable": True, "Rollback": True}},
+        "NetworkConfiguration": {
+            "AwsvpcConfiguration": {
+                "AssignPublicIp": "ENABLED" if p["public_ip"] else "DISABLED",
+                "SecurityGroups": [p["sg"]],
+                "Subnets": p["subnets"],
+            }
+        },
+    }
+
+
+def _trail(p) -> dict:
+    props = {
+        "TrailName": p["name"],
+        "S3BucketName": p["bucket"],
+        "IsLogging": True,
+        "IsMultiRegionTrail": p["multi_region"],
+        "IncludeGlobalServiceEvents": True,
+        "EnableLogFileValidation": True,
+    }
+    if p["kms"] is not None:
+        props["KMSKeyId"] = p["kms"]
+    if p["data_buckets"]:
+        data = {"Type": "AWS::S3::Object", "Values": [b + "/" for b in p["data_buckets"]]}
+        props["EventSelectors"] = [{"ReadWriteType": "All", "IncludeManagementEvents": True, "DataResources": [data]}]
+    return props
+
+
+def after(p) -> list:
+    """Logical IDs for `DependsOn`, from the neutral `after` list."""
+    return [logical_id(x.res) for x in p.get("after") or []]
+
+
+def _network(r: Resource):
+    """Entries for the VPC kinds, or None when `r` is not one."""
+    p, k = r.props, r.kind
+    name = p.get("name", "")
+    if k == "vpc":
+        return {
+            "": {
+                "Type": TYPES[k],
+                "Properties": {
+                    "CidrBlock": p["cidr"],
+                    "EnableDnsSupport": True,
+                    "EnableDnsHostnames": True,
+                    "Tags": tags(name),
+                },
+            }
+        }
+    if k == "subnet":
+        props = {
+            "VpcId": p["vpc"],
+            "CidrBlock": p["cidr"],
+            "AvailabilityZone": p["az"],
+            "MapPublicIpOnLaunch": False,
+            "Tags": tags(name),
+        }
+        return {"": {"Type": TYPES[k], "Properties": props}}
+    if k == "route_table":
+        return {"": {"Type": TYPES[k], "Properties": {"VpcId": p["vpc"], "Tags": tags(name)}}}
+    if k == "rt_assoc":
+        return {"": {"Type": TYPES[k], "Properties": {"SubnetId": p["subnet"], "RouteTableId": p["rt"]}}}
+    if k == "igw":
+        attach = {"VpcId": p["vpc"], "InternetGatewayId": Ref(r.name)}
+        return {
+            "": {"Type": TYPES[k], "Properties": {"Tags": tags(name)}},
+            "Attachment": {"Type": "AWS::EC2::VPCGatewayAttachment", "Properties": attach},
+        }
+    if k in ("eip", "nat", "route"):
+        entry = {"Type": TYPES[k]}
+        if k == "eip":
+            entry["Properties"] = {"Domain": "vpc", "Tags": tags(name)}
+        elif k == "nat":
+            entry["Properties"] = {"AllocationId": p["eip"], "SubnetId": p["subnet"], "Tags": tags(name)}
+        else:
+            via = {"igw": "GatewayId", "nat": "NatGatewayId"}[p["via"]]
+            entry["Properties"] = {"RouteTableId": p["rt"], "DestinationCidrBlock": p["dest"], via: p["target"]}
+        gate = p["after"] if k != "route" else (p["target"] if p["via"] == "igw" else None)
+        if gate is not None:
+            entry["DependsOn"] = logical_id(gate.res) + "Attachment"
+        return {"": entry}
+    if k == "vpc_endpoint":
+        props = {
+            "VpcId": p["vpc"],
+            "ServiceName": p["service"],
+            "VpcEndpointType": "Gateway",
+            "RouteTableIds": p["rts"],
+        }
+        return {"": {"Type": TYPES[k], "Properties": props}}
+    if k == "default_sg":
+        return {}  # CloudFormation has no resource that edits the default security group; the header says so
+    if k == "flow_log":
+        props = {
+            "ResourceId": p["vpc"],
+            "ResourceType": "VPC",
+            "TrafficType": "ALL",
+            "LogDestinationType": "cloud-watch-logs",
+            "LogGroupName": p["log_group"],
+            "DeliverLogsPermissionArn": p["role"],
+            "MaxAggregationInterval": 600,
+        }
+        return {"": {"Type": TYPES[k], "Properties": props}}
+    return None
+
+
 def resource_entry(r: Resource) -> dict:
+    net = _network(r)
+    if net is not None:
+        return net
     p, k = r.props, r.kind
     entry: dict = {"Type": TYPES[k]}
     if k == "kms_key":
@@ -333,13 +575,16 @@ def resource_entry(r: Resource) -> dict:
         props = {"TopicArn": p["topic"], "Protocol": "sqs", "Endpoint": p["queue"], "RawMessageDelivery": False}
     elif k == "log_group":
         props = {"LogGroupName": p["name"], "RetentionInDays": p["days"]}
+        if p.get("kms") is not None:
+            props["KmsKeyId"] = p["kms"]
     elif k == "iam_role":
         props = {
             "RoleName": p["name"],
             "MaxSessionDuration": 3600,
             "AssumeRolePolicyDocument": _policy(p["trust"]),
-            "Policies": [{"PolicyName": p["policy_name"], "PolicyDocument": _policy(p["statements"])}],
         }
+        if p["statements"]:
+            props["Policies"] = [{"PolicyName": p["policy_name"], "PolicyDocument": _policy(p["statements"])}]
     elif k == "oidc_provider":
         props = {
             "Url": "https://" + p["host"],
@@ -372,6 +617,29 @@ def resource_entry(r: Resource) -> dict:
                 for kind, pct in (("ACTUAL", 80), ("FORECASTED", 100))
             ],
         }
+    elif k in ("security_group", "db_subnet_group", "db_param_group", "db_instance", "ecs_cluster"):
+        props = {
+            "security_group": _security_group,
+            "db_subnet_group": lambda p: {
+                "DBSubnetGroupName": p["name"],
+                "DBSubnetGroupDescription": "Private subnets for the database",
+                "SubnetIds": p["subnets"],
+            },
+            "db_param_group": lambda p: {
+                "DBParameterGroupName": p["name"],
+                "Description": "Requires TLS",
+                "Family": p["family"],
+                "Parameters": p["params"],
+            },
+            "db_instance": _db_instance,
+            "ecs_cluster": lambda p: {"ClusterName": p["name"]},
+        }[k](p)
+        if k == "db_instance":
+            entry.update(DeletionPolicy="Snapshot", UpdateReplacePolicy="Snapshot")
+    elif k in ("task_def", "ecs_service", "trail"):
+        props = {"task_def": _task_def, "ecs_service": _ecs_service, "trail": _trail}[k](p)
+        if after(p):
+            entry["DependsOn"] = after(p)
     else:
         raise SpecError(f"internal: no CloudFormation emitter for {k}")
     entry["Properties"] = props

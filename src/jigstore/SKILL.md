@@ -20,5 +20,5 @@ Use these CLI tools instead of generating the output yourself. They are cheaper 
 - Flowcharts and architecture diagrams: `jigstore diagram '{"edges":["A -> B -> C",["B","D","no"]]}' -o flow.png`
   (layout is automatic; `-o flow.drawio` for an editable draw.io file).
 - Terraform, CloudFormation or CDK: `jigstore blueprint '{"pattern":"sqs-with-dlq","name":"orders"}' -o a.tf`
-  (`.yaml` for CloudFormation; `'{}'` lists patterns; review before deploying).
+  (`.yaml` for CloudFormation; `'{}'` lists patterns; flag `COST: paid`; review before deploying).
 - On `error:` read the message, fix the spec, retry once.

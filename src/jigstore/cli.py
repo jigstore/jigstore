@@ -37,6 +37,12 @@ def install_skill(folder: str) -> str:
     return path
 
 
+def _say_brief(j, spec, fmt) -> None:
+    """On stderr, the jig's short summary (for blueprint: what, cost, review) so a paid cost is never missed."""
+    if j.brief:
+        print(j.brief(spec, fmt), file=sys.stderr)
+
+
 def main(argv=None) -> int:
     from .registry import PLUGIN_ERRORS, jigs
 
@@ -104,8 +110,10 @@ def main(argv=None) -> int:
                     return 0
                 fmt = j.inline or (j.format_for(spec) if j.format_for else j.default)
                 sys.stdout.write(j.render(spec, fmt, os.getcwd()).rstrip("\n") + "\n")
+                _say_brief(j, spec, fmt)
             else:
                 print(j.save(spec, a.out, os.getcwd(), a.scale))
+                _say_brief(j, spec, os.path.splitext(a.out)[1].lstrip(".").lower() or j.default)
         except (SpecError, OSError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 2

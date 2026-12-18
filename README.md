@@ -34,7 +34,7 @@ Each tool is a jig in this catalog.
 | [`qr`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/qr/USAGE.md) | Text, a URL or Wi-Fi details to a scannable QR code, SVG or PNG |
 | [`timeline`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/timeline/USAGE.md) | Tasks with dates to a Gantt chart or roadmap, with groups, progress, milestones and a today marker |
 | [`diagram`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/diagram/USAGE.md) | Nodes and edges to a flowchart or architecture diagram with automatic layout, SVG, PNG or `.drawio` |
-| [`blueprint`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/blueprint/USAGE.md) | A pattern name and a few params to Terraform, CloudFormation or CDK with secure defaults: private bucket, static site, queues, DynamoDB table, SNS fan-out, Lambda API, budget alarm, GitHub deploy role |
+| [`blueprint`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/blueprint/USAGE.md) | A pattern name and a few params to Terraform, CloudFormation or CDK with secure defaults: private bucket, static site, queues, DynamoDB table, SNS fan-out, Lambda API, budget alarm, GitHub deploy role, VPC, PostgreSQL, Fargate service, CloudTrail |
 
 ### Where it fits
 
@@ -49,7 +49,7 @@ time, with no browser and no install beyond `pip`.
 | `timeline` | A project plan image in a status email. A roadmap slide rebuilt from `plan.csv` every week |
 | `qr` | A Wi-Fi code for an office poster. A check-in code in an event invite. A link code printed in a PDF report |
 | `diagram` | A flowchart in a Slack reply. A pipeline diagram in an emailed report. An architecture diagram in a README that CI rebuilds. `.drawio` when a person wants to polish it in draw.io |
-| `blueprint` | A private bucket or queue as a `.tf` file in a pull request. The same pattern as a CloudFormation `.yaml` or a CDK `.ts` for a team that uses those. All written by CI from one spec, with a cost note at the top |
+| `blueprint` | A private bucket or queue as a `.tf` file in a pull request. The same pattern as a CloudFormation `.yaml` or a CDK `.ts` for a team that uses those. All written by CI from one spec, with a cost note at the top. A private VPC, a PostgreSQL database, a Fargate service or an audit trail as the same file, and anything that costs money says `COST: paid` first |
 
 > **Hosted API: coming soon.** The package on this page is fully featured and free to use
 > locally. Free keys for the hosted version are coming soon. See [jigstore.dev](https://jigstore.dev).
@@ -222,7 +222,8 @@ there. Labels are written as plain text in that file, never as HTML.
 ## Blueprint jig
 
 ```sh
-jigstore blueprint '{}'                     # lists the patterns and their params
+jigstore blueprint '{}'                     # lists the patterns and their required params
+jigstore blueprint '{"pattern":"rds-postgres"}'  # lists that pattern's params
 jigstore blueprint '{"pattern":"sqs-with-dlq","name":"orders"}' -o orders.tf
 jigstore blueprint '{"pattern":"static-site","name":"docs","params":{"domain":"example.com","hosted_zone_id":"Z0123456789"}}' -o site.yaml
 ```
@@ -244,6 +245,26 @@ and `cfn-lint` on every example.
 | `lambda-http-api` | HTTP API in front of one Lambda function. The function role can only write its own log streams. IAM sign-in is the default | low |
 | `budget-alarm` | monthly cost budget that emails you at 80 percent of spend and 100 percent of forecast | free |
 | `github-oidc-deploy-role` | role that one GitHub repository and branch can assume, with only the actions and resources you list | free |
+| `vpc-private-subnets` | VPC with 2 or 3 private subnets, no NAT gateway, S3 and DynamoDB gateway endpoints, flow logs to an encrypted log group, an empty default security group | low, paid with `nat_gateway` |
+| `rds-postgres` | encrypted PostgreSQL in your private subnets, not public, password in Secrets Manager, TLS required, backups, deletion protection | paid |
+| `ecs-fargate-service` | Fargate service with no public IP, a log group, a task role that holds only the actions you list, failed deploys roll back | paid |
+| `cloudtrail-baseline` | trail with a private log bucket that only this trail can write, log file validation, all regions, management events only | free, low with `cmk`, paid with data events |
+
+**What costs money.** `paid` means a running bill, and the file says `COST: paid` in its header, in the
+reply of the MCP server and on the CLI (on stderr), with the cost drivers by name and no prices.
+`vpc-private-subnets` starts at `low` (a KMS key and flow log storage). `nat_gateway: true` adds a NAT
+gateway and an Elastic IP and moves it to `paid`. `rds-postgres` and `ecs-fargate-service` are always
+`paid`. `cloudtrail-baseline` records management events only; `data_event_buckets` adds S3 data events,
+which are billed per event and move it to `paid`.
+
+**The network patterns, in short.** `rds-postgres` and `ecs-fargate-service` take the IDs of a VPC and its
+subnets (for example from `vpc-private-subnets`). The database accepts connections only from one
+security group you name, and it never holds a password in the spec or the file. The Fargate service
+sends outbound HTTPS only; private subnets need a NAT gateway or VPC endpoints to pull the image. When
+`ecr_repository_arn` is set, one statement allows `ecr:GetAuthorizationToken` on `*`, because AWS gives
+that action no ARN. It is the only wildcard besides KMS key policies. CloudFormation has no resource that
+empties the default security group, so that one default holds for Terraform and CDK only, and the header
+says so. Only the `aws` partition is supported (no GovCloud or China).
 
 **Secure defaults, listed.** Each file starts with a header that says which defaults the pattern
 set: encryption on (SSE-S3, SQS-managed or an AWS-managed key), public access blocked, TLS-only

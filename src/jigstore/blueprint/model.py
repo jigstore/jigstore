@@ -36,10 +36,21 @@ class Pseudo:
 
 
 @dataclass(frozen=True)
+class Az:
+    """The name of the Nth availability zone of the region (0, 1 or 2)."""
+
+    index: int
+
+
+@dataclass(frozen=True)
 class Join:
     """Text made of literal strings, Refs and Pseudo values."""
 
     parts: tuple
+
+    def __post_init__(self):  # a Join inside a Join is spliced in, so emitters see one flat list
+        flat = tuple(y for x in self.parts for y in (x.parts if isinstance(x, Join) else (x,)))
+        object.__setattr__(self, "parts", flat)
 
 
 @dataclass
@@ -93,6 +104,11 @@ def _as_list(v):
     return v if isinstance(v, list) else [v]
 
 
+def star_allowed(st: dict, res: Resource) -> bool:
+    """`Resource *` is allowed in a KMS key policy and for ecr:GetAuthorizationToken, which AWS gives no ARN."""
+    return res.kind == "kms_key" or _as_list(st.get("Action")) == ["ecr:GetAuthorizationToken"]
+
+
 def check_statements(res: Resource) -> None:
     """The IAM wildcard rule from the blueprint contract (docs/decisions.md, 18 December 2026)."""
     for st in res.props.get("statements", []) + res.props.get("trust", []):
@@ -104,7 +120,7 @@ def check_statements(res: Resource) -> None:
             if isinstance(a, str) and a.endswith(":*") and effect != "Deny" and res.kind != "kms_key":
                 raise SpecError(f"internal: {where} allows a service wildcard {a}")
         for r in _as_list(st.get("Resource")):
-            if r == "*" and res.kind != "kms_key":
+            if r == "*" and not star_allowed(st, res):
                 raise SpecError(f"internal: {where} has Resource *")
         if st.get("Principal") == "*" and effect != "Deny":
             raise SpecError(f"internal: {where} allows everyone")
