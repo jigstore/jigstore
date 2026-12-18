@@ -34,7 +34,7 @@ Each tool is a jig in this catalog.
 | [`qr`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/qr/USAGE.md) | Text, a URL or Wi-Fi details to a scannable QR code, SVG or PNG |
 | [`timeline`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/timeline/USAGE.md) | Tasks with dates to a Gantt chart or roadmap, with groups, progress, milestones and a today marker |
 | [`diagram`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/diagram/USAGE.md) | Nodes and edges to a flowchart or architecture diagram with automatic layout, SVG, PNG or `.drawio` |
-| [`blueprint`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/blueprint/USAGE.md) | A pattern name and a few params to Terraform, CloudFormation or CDK with secure defaults: private bucket, static site, queues, DynamoDB table, SNS fan-out, Lambda API, budget alarm, GitHub deploy role, VPC, PostgreSQL, Fargate service, CloudTrail |
+| [`blueprint`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/blueprint/USAGE.md) | A pattern name and a few params to Terraform, CloudFormation or CDK with secure defaults: private bucket, static site, queues, DynamoDB table, SNS fan-out, Lambda API, budget alarm, GitHub deploy role, VPC, PostgreSQL, Fargate service, CloudTrail. A bucket and queue list also writes Bicep or Terraform for Azure and Google Cloud |
 
 ### Where it fits
 
@@ -49,7 +49,7 @@ time, with no browser and no install beyond `pip`.
 | `timeline` | A project plan image in a status email. A roadmap slide rebuilt from `plan.csv` every week |
 | `qr` | A Wi-Fi code for an office poster. A check-in code in an event invite. A link code printed in a PDF report |
 | `diagram` | A flowchart in a Slack reply. A pipeline diagram in an emailed report. An architecture diagram in a README that CI rebuilds. `.drawio` when a person wants to polish it in draw.io |
-| `blueprint` | A private bucket or queue as a `.tf` file in a pull request. The same pattern as a CloudFormation `.yaml` or a CDK `.ts` for a team that uses those. All written by CI from one spec, with a cost note at the top. A private VPC, a PostgreSQL database, a Fargate service or an audit trail as the same file, and anything that costs money says `COST: paid` first |
+| `blueprint` | A private bucket or queue as a `.tf` file in a pull request. The same pattern as a CloudFormation `.yaml` or a CDK `.ts` for a team that uses those. All written by CI from one spec, with a cost note at the top. A private VPC, a PostgreSQL database, a Fargate service or an audit trail as the same file, and anything that costs money says `COST: paid` first. One bucket and queue list as Bicep for an Azure team, as Terraform for a Google Cloud team, or as AWS code, from the same spec |
 
 > **Hosted API: coming soon.** The package on this page is fully featured and free to use
 > locally. Free keys for the hosted version are coming soon. See [jigstore.dev](https://jigstore.dev).
@@ -224,6 +224,7 @@ there. Labels are written as plain text in that file, never as HTML.
 ```sh
 jigstore blueprint '{}'                     # lists the patterns and their required params
 jigstore blueprint '{"pattern":"rds-postgres"}'  # lists that pattern's params
+jigstore blueprint '{"resources":[]}'      # help for resources mode (Azure and GCP)
 jigstore blueprint '{"pattern":"sqs-with-dlq","name":"orders"}' -o orders.tf
 jigstore blueprint '{"pattern":"static-site","name":"docs","params":{"domain":"example.com","hosted_zone_id":"Z0123456789"}}' -o site.yaml
 ```
@@ -250,6 +251,47 @@ and `cfn-lint` on every example.
 | `ecs-fargate-service` | Fargate service with no public IP, a log group, a task role that holds only the actions you list, failed deploys roll back | paid |
 | `cloudtrail-baseline` | trail with a private log bucket that only this trail can write, log file validation, all regions, management events only | free, low with `cmk`, paid with data events |
 
+### Resources mode: a bucket and a queue on AWS, Azure or Google Cloud
+
+```sh
+jigstore blueprint '{"resources":[{"kind":"bucket","name":"assets"},{"kind":"queue","name":"orders"}],"target":"azure-bicep","params":{"resource_group":"rg-app","location":"westeurope"}}' -o app.bicep
+jigstore blueprint '{"resources":[{"kind":"queue","name":"orders"}],"target":"gcp-terraform","params":{"project":"my-project-123"}}' -o queue.tf
+```
+
+Use `"resources"` instead of `"pattern"`. It is a list of up to 10 buckets and queues, and one list
+writes code for any target. On AWS it uses the `private-bucket` and `sqs-with-dlq` patterns, so the
+secure defaults are the same. Only `bucket` and `queue` exist on Azure and Google Cloud. Any other kind
+is refused with a clear message, and so is a CDK target for those clouds. `.tf` means different things on
+each cloud, so the `target` decides: `azure-bicep` (`.bicep`), `azure-terraform` and `gcp-terraform`
+(`.tf`). The resource group, location and project are never guessed. You pass them in `params`:
+`resource_group` and `location` for Azure, `project` for Google Cloud (plus `location` when there is a bucket).
+
+Each resource takes the same few settings on every target: a bucket has `versioning` (true) and
+`expire_old_versions_days` (30). A queue has `max_receive` (5 to 100), `retention_days` (1 to 7) and
+`visibility_timeout` (10 to 300 seconds). The ranges are the ones every cloud accepts. On AWS the
+resource names start with the list name, so adding a second resource never renames the first.
+
+The clouds do not behave the same. The promise is equivalent secure defaults, listed here:
+
+| default | AWS | Azure | Google Cloud |
+|---|---|---|---|
+| bucket is private | public access block | no public blob access, private container | public access prevention enforced |
+| encrypted at rest | yes | yes (platform keys) | yes (Google keys) |
+| encrypted in transit | TLS-only policy | HTTPS only, TLS 1.2 minimum | always on, no per-bucket switch |
+| access control | IAM and bucket policy | shared key off, Entra ID roles only | uniform bucket-level access |
+| old versions | versioning, expiry after 30 days | versioning, expiry after 30 days, soft delete 7 days | versioning, expiry after 30 days, soft delete 7 days |
+| queue | SQS and a dead letter queue | Service Bus Standard queue, TLS 1.2 minimum, local auth off | Pub/Sub topic, subscription and a dead letter topic with its own subscription |
+| failed messages | dead letter queue, kept 14 days | dead letter sub-queue, kept until read | dead letter subscription, kept 7 days (the Pub/Sub maximum) |
+| delete protection | retained (`prevent_destroy`) | Terraform `prevent_destroy`; Bicep has none | Terraform `prevent_destroy` |
+| cost flag | free | low | low |
+
+Why Service Bus on Azure: it has a built-in dead letter queue, TLS 1.2 and a switch to turn off keys.
+Storage Queues are cheaper but have no dead letter queue. The Standard tier has a monthly base charge,
+which is the named cost driver. Because shared keys and local auth are off, you give each app a data role
+(for example Storage Blob Data Contributor) instead of a key. Google Cloud needs the Pub/Sub service agent to
+publish to the dead letter topic; the file grants that one role on that one topic. CloudFormation, CDK and
+Bicep are the only forms of those targets: there is no CDK for Azure or Google Cloud.
+
 **What costs money.** `paid` means a running bill, and the file says `COST: paid` in its header, in the
 reply of the MCP server and on the CLI (on stderr), with the cost drivers by name and no prices.
 `vpc-private-subnets` starts at `low` (a KMS key and flow log storage). `nat_gateway: true` adds a NAT
@@ -273,7 +315,7 @@ customer-managed KMS key with rotation and raises the cost flag to `low`. No pol
 or `Resource: *`; the only exception is a KMS key policy, where `*` means the key itself.
 
 **A starting point, not an audit.** The output is checked for structure by this package's tests, and
-by `terraform validate` and `cfn-lint` in CI. It has not been deployed. Read it before you apply it.
+by `terraform validate`, `cfn-lint` and (for Azure) `az bicep build` in CI. It has not been deployed. Read it before you apply it.
 The header says so, and also gives the spec hash and a cost flag (`free`, `low` or `paid`) with the
 cost drivers by name. There are no prices, because they change.
 

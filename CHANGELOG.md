@@ -8,6 +8,11 @@ All notable changes are listed here. The format follows
 
 ### Added
 
+- blueprint resources mode: `{"resources":[{"kind":"bucket|queue","name":...}],"target":...}` writes a
+  bucket and queue for AWS (same defaults as the patterns), Azure (`azure-bicep` `.bicep`,
+  `azure-terraform`) and Google Cloud (`gcp-terraform`). Resource group, location and project are
+  required params. Other kinds and a CDK target for Azure or Google Cloud are refused. `{"resources":[]}`
+  shows the params. CI runs `az bicep build` and `terraform validate` on the new examples.
 - **blueprint jig** (`jigstore blueprint`): a pattern name and a few params in, Terraform (`.tf`),
   CloudFormation (`.yaml`, `.json`) or AWS CDK (`.ts`) out. Patterns: `private-bucket`, `static-site`,
   `sqs-with-dlq`, `dynamodb-table`, `sns-sqs-fanout`, `lambda-http-api`, `budget-alarm` and

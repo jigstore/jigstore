@@ -52,6 +52,9 @@ class Jig:
     format_for: Callable[..., str] | None = None  # spec -> the format to use when none is given
     brief: Callable[..., str] | None = None  # (spec, fmt) -> a few lines to return after the path
     listing: Callable[..., str | None] | None = None  # spec -> help text to return instead of rendering
+    example_by_format: dict = field(
+        default_factory=dict, compare=False
+    )  # format -> example, where one spec cannot fit all
 
     @property
     def outputs(self) -> tuple[str, ...]:
@@ -216,11 +219,18 @@ BUILTIN: tuple[Jig, ...] = (
     ),
     Jig(
         name="blueprint",
-        summary="a pattern and a few params -> Terraform, CloudFormation or CDK: bucket, site, queue, API, budget, ...",
+        summary="AWS patterns, or buckets and queues for AWS, Azure and GCP -> Terraform, CloudFormation, CDK or Bicep",
         render=_blueprint_render,
-        formats=("tf", "yaml", "json", "ts"),
+        formats=("tf", "yaml", "json", "ts", "bicep"),
         default="tf",
         example={"pattern": "sqs-with-dlq", "name": "orders"},
+        example_by_format={
+            "bicep": {
+                "resources": [{"kind": "queue", "name": "orders"}],
+                "target": "azure-bicep",
+                "params": {"resource_group": "rg-app", "location": "westeurope"},
+            }
+        },
         package="jigstore.blueprint",
         builtin=True,
         file_first=True,

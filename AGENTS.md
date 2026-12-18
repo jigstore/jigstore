@@ -38,6 +38,7 @@ Run all three before you finish. There is no build step.
 | `src/jigstore/timeline/render.py` | the timeline jig: tasks with dates in, Gantt chart SVG out (uses `chart/dates.py` and `Canvas`) |
 | `src/jigstore/diagram/render.py` | the diagram jig: nodes and edges in, layered auto layout, SVG or `.drawio` out (`layout()` is pure and shared by both) |
 | `src/jigstore/blueprint/` | the blueprint jig. `render.py` checks the spec and writes the header; `patterns.py` has the patterns and the shared `private_bucket()` and `cmk()` helpers; `model.py` is the neutral resource model and the IAM wildcard rule; `terraform.py`, `cfn.py` and `cdk.py` are the emitters; `check.py` is the pure-Python structural checks the tests use |
+| `src/jigstore/blueprint/clouds.py` | resources mode: the `bucket` and `queue` kinds, the AWS mapping onto the patterns, and the Azure and GCP model and emitters (Bicep, azurerm, google). `check_cloud` fails closed if a security default is loosened |
 | `tests/golden/blueprint/` | one rendered file per pattern case and format. Refresh with `JIGSTORE_UPDATE_GOLDEN=1`, then read the diff |
 | `examples/diagrams.json` | diagram examples (flowchart, architecture, pipeline) |
 | `src/jigstore/registry.py` | the jig registry: a `Jig` record per jig (`BUILTIN`), plugins from the `jigstore.jigs` entry point, `jigs()`, `get()`. The CLI, MCP server and hosted service read it |
@@ -81,6 +82,14 @@ Run all three before you finish. There is no build step.
    the CLI then say `COST: paid`. Keep the `{}` listing small: it shows names and required params only.
 6. In CDK, name no resource like an import alias (`logs`, `iam`, `s3`...): the variable would shadow it.
    Kinds that CloudFormation has a resource for can reuse its properties through `L1` in `cdk.py`.
+
+### Resources mode and new clouds
+
+`{"resources": [...]}` is the second way into the blueprint jig. Only `bucket` and `queue` exist outside AWS
+(`KINDS` in `clouds.py`); a new kind needs an AWS pattern plus a model and emitter for each cloud, or it
+stays refused. Required cloud inputs (resource group, location, project) are never defaulted. The target
+decides what `tf` means. Keep the per-cloud matrix in the README current, and add every new target to `TARGETS`,
+the golden cases in `tests/test_blueprint_resources.py` and the CI validators.
 
 ## Adding a chart type
 

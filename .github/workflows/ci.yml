@@ -89,8 +89,19 @@ jobs:
           done
       - name: cfn-lint
         run: cfn-lint tests/golden/blueprint/*.yaml
-      - name: terraform validate
+      - name: az bicep build
+        # Pinned Bicep release. This checks syntax and the resource types, not a deployment.
         run: |
+          az bicep install --version v0.50.24
+          for f in tests/golden/blueprint/*.bicep; do
+            az bicep build --file "$f" --stdout > /dev/null || exit 1
+          done
+      - name: terraform validate
+        # Providers are downloaded once and shared: the azurerm provider is large.
+        env:
+          TF_PLUGIN_CACHE_DIR: ${{ runner.temp }}/tf-plugins
+        run: |
+          mkdir -p "$TF_PLUGIN_CACHE_DIR"
           for f in tests/golden/blueprint/*.tf; do
             d="$RUNNER_TEMP/tf-$(basename "$f" .tf)"
             mkdir -p "$d" && cp "$f" "$d/main.tf"
