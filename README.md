@@ -10,6 +10,8 @@
 [![ci](https://github.com/jigstore/jigstore/actions/workflows/ci.yml/badge.svg)](https://github.com/jigstore/jigstore/actions/workflows/ci.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/jigstore/jigstore/blob/main/LICENSE)
 
+> **Beta: the blueprint jig is looking for testers.** It writes Terraform, CloudFormation, CDK and Bicep as a starting point, and you should review it before you deploy. Try it with `pip install --pre jigstore`, then tell us what happened in the [beta feedback form](https://github.com/jigstore/jigstore/issues/new?template=beta_feedback.yml) or in [Discussions](https://github.com/jigstore/jigstore/discussions).
+
 Tools your AI agent calls instead of writing the output. The agent sends a short JSON spec and gets back a finished chart, table, QR code, timeline or diagram as SVG or PNG. The same spec gives the same file every time, and a render takes under 1 ms. On diagrams the spec used 89 to 92% fewer tokens than hand-written SVG.
 
 ```sh
@@ -222,6 +224,8 @@ there. Labels are written as plain text in that file, never as HTML.
 ## Blueprint jig (beta)
 
 Beta: the output is checked by tools that read the text (Terraform validate, CloudFormation lint, Bicep build). It has not been deployed or planned against a real account. Treat it as a starting point and review it before you deploy. It ships in the pre-release 0.6.0b1: `pip install --pre jigstore`, or `uvx --prerelease allow jigstore mcp` for the MCP server.
+
+What CI checks today: `terraform validate`, `cfn-lint`, `az bicep build` and a Node syntax check on the output. Nothing has been deployed or compiled by us beyond that. If you run it, please tell us what you saw with the [beta feedback form](https://github.com/jigstore/jigstore/issues/new?template=beta_feedback.yml). To ask for a new pattern, use the [pattern request form](https://github.com/jigstore/jigstore/issues/new?template=pattern_request.yml).
 
 ```sh
 jigstore blueprint '{}'                     # lists the patterns and their required params

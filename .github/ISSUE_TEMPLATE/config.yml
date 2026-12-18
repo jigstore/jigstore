@@ -3,3 +3,6 @@ contact_links:
   - name: Report a security vulnerability
     url: https://github.com/jigstore/jigstore/security/advisories/new
     about: Please report security issues privately, not as a public issue.
+  - name: Ask a question or show your stack
+    url: https://github.com/jigstore/jigstore/discussions
+    about: Questions, ideas and what you built with jigstore.

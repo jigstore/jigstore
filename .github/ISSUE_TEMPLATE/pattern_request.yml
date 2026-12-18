@@ -1,0 +1,33 @@
+name: Pattern request
+description: Ask for a new blueprint pattern or resource kind.
+labels: [enhancement]
+body:
+  - type: dropdown
+    id: cloud
+    attributes:
+      label: Cloud
+      options:
+        - AWS
+        - Azure
+        - Google Cloud
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: resource
+    attributes:
+      label: Resource or pattern
+      description: For example an SNS topic with a dead letter queue, or an Azure Key Vault.
+    validations:
+      required: true
+  - type: textarea
+    id: usecase
+    attributes:
+      label: Use case
+      description: What your agent or pipeline needs it for, and which target you would use (Terraform, CloudFormation, CDK or Bicep).
+    validations:
+      required: true
+  - type: textarea
+    id: settings
+    attributes:
+      label: Settings you would want on by default
