@@ -20,9 +20,17 @@ CFN_TYPES = frozenset(
     AWS::CertificateManager::Certificate AWS::CloudFront::Distribution AWS::Route53::RecordSet
     AWS::SNS::Topic AWS::SNS::TopicPolicy AWS::SNS::Subscription AWS::Logs::LogGroup AWS::IAM::Role
     AWS::IAM::OIDCProvider AWS::Lambda::Function AWS::Lambda::Permission AWS::ApiGatewayV2::Api
-    AWS::ApiGatewayV2::Integration AWS::ApiGatewayV2::Route AWS::ApiGatewayV2::Stage AWS::Budgets::Budget""".split()
+    AWS::ApiGatewayV2::Integration AWS::ApiGatewayV2::Route AWS::ApiGatewayV2::Stage AWS::Budgets::Budget
+    AWS::EC2::VPC AWS::EC2::Subnet AWS::EC2::RouteTable AWS::EC2::SubnetRouteTableAssociation
+    AWS::EC2::InternetGateway AWS::EC2::VPCGatewayAttachment AWS::EC2::EIP AWS::EC2::NatGateway
+    AWS::EC2::Route AWS::EC2::VPCEndpoint AWS::EC2::FlowLog AWS::EC2::SecurityGroup
+    AWS::RDS::DBSubnetGroup AWS::RDS::DBParameterGroup AWS::RDS::DBInstance AWS::ECS::Cluster
+    AWS::ECS::TaskDefinition AWS::ECS::Service AWS::CloudTrail::Trail""".split()
 )
 PSEUDO = {"AWS::AccountId", "AWS::Region", "AWS::StackName"}
+
+
+ECR_LOGIN = ["ecr:GetAuthorizationToken"]  # the one action AWS gives no resource ARN, so Resource * is allowed
 
 
 def _need(ok, msg):
@@ -146,7 +154,7 @@ def check_cfn(t: dict) -> None:
             rsrc = rsrc if isinstance(rsrc, list) else [rsrc]
             _need("*" not in acts, f"{lid}: Action *")
             if r["Type"] != "AWS::KMS::Key":
-                _need("*" not in rsrc, f"{lid}: Resource *")
+                _need("*" not in rsrc or acts == ECR_LOGIN, f"{lid}: Resource *")
                 _need(st.get("Principal") != "*" or st["Effect"] == "Deny", f"{lid}: Allow for everyone")
                 _need(all(not a.endswith(":*") for a in acts) or st["Effect"] == "Deny", f"{lid}: service wildcard")
             if st["Effect"] == "Deny" and st.get("Condition") == {"Bool": {"aws:SecureTransport": "false"}}:
@@ -171,9 +179,36 @@ def check_cfn(t: dict) -> None:
                     _need(len(sub) == 1 and isinstance(sub[0], str) and "*" not in sub[0], f"{lid}: trust not pinned")
         if r["Type"] == "AWS::DynamoDB::Table":
             _need(p["SSESpecification"]["SSEEnabled"] is True, f"{lid}: no encryption")
+        _check_network(lid, r, p)
     for lid, r in res.items():
         if r["Type"] in ("AWS::S3::Bucket", "AWS::SQS::Queue", "AWS::SNS::Topic"):
             _need(lid in tls_for, f"{lid}: no TLS-only policy")
+        for dep in [r.get("DependsOn")] if isinstance(r.get("DependsOn"), str) else r.get("DependsOn", []):
+            _need(dep in res, f"{lid}: DependsOn missing {dep}")
+
+
+def _check_network(lid, r, p):
+    """VPC, database, ECS and trail properties that must never be loosened."""
+    kind = r["Type"]
+    if kind == "AWS::EC2::Subnet":
+        _need(p["MapPublicIpOnLaunch"] is False, f"{lid}: subnet hands out public IPs")
+    if kind == "AWS::EC2::SecurityGroup":
+        _need(
+            all("CidrIp" not in x and "CidrIpv6" not in x for x in p.get("SecurityGroupIngress", [])),
+            f"{lid}: ingress from a CIDR",
+        )
+    if kind == "AWS::RDS::DBInstance":
+        _need(p["StorageEncrypted"] is True and p["PubliclyAccessible"] is False, f"{lid}: database is open or plain")
+        _need(p["ManageMasterUserPassword"] is True and "MasterUserPassword" not in p, f"{lid}: password handling")
+        _need(
+            p["DeletionProtection"] is True and p["BackupRetentionPeriod"] >= 1,
+            f"{lid}: no deletion protection or backups",
+        )
+    if kind == "AWS::CloudTrail::Trail":
+        _need(p["EnableLogFileValidation"] is True and p["IsLogging"] is True, f"{lid}: trail is not validating")
+    if kind == "AWS::ECS::Service":
+        net = p["NetworkConfiguration"]["AwsvpcConfiguration"]
+        _need(net["AssignPublicIp"] in ("ENABLED", "DISABLED") and p["LaunchType"] == "FARGATE", f"{lid}: network")
 
 
 # ---------------------------------------------------------------- HCL
@@ -232,9 +267,32 @@ def check_hcl(text: str) -> None:
             _need(ok, f"{name}: no TLS-only policy")
         if rtype == "aws_dynamodb_table":
             _need("server_side_encryption" in _block(code, rtype, name), f"{name}: no encryption")
+        body = _block(code, rtype, name)
+        if rtype == "aws_subnet":
+            _need(re.search(r"map_public_ip_on_launch\s*=\s*false", body), f"{name}: subnet hands out public IPs")
+        if rtype == "aws_security_group":
+            _need(not re.search(r"ingress \{[^}]*cidr_blocks", body), f"{name}: ingress from a CIDR")
+        if rtype == "aws_db_instance":
+            for key, want in (
+                ("storage_encrypted", "true"),
+                ("publicly_accessible", "false"),
+                ("manage_master_user_password", "true"),
+                ("deletion_protection", "true"),
+            ):
+                _need(re.search(rf"\b{key}\s*=\s*{want}", body), f"{name}: {key} is not {want}")
+            _need(not re.search(r"\bpassword\s*=", body), f"{name}: a password is written in the text")
+        if rtype == "aws_cloudtrail":
+            _need(re.search(r"enable_log_file_validation\s*=\s*true", body), f"{name}: no log file validation")
     for m in re.finditer(r'\b(Action|Resource)\s*=\s*(\[[^\]]*\]|"[^"]*")', code):
         if re.search(r'"\*"', m.group(2)) and _enclosing_type(code, m.start()) != "aws_kms_key":
-            raise AssertionError("wildcard in a policy outside a KMS key")
+            if not _is_ecr_login(code, m.start()):
+                raise AssertionError("wildcard in a policy outside a KMS key")
+
+
+def _is_ecr_login(code: str, pos: int) -> bool:
+    """True when the statement around `pos` allows only ecr:GetAuthorizationToken."""
+    text = code[code.rfind("{", 0, pos) : code.find("}", pos)]
+    return re.findall(r'"[a-z0-9-]+:[A-Za-z*]+"', text) == ['"ecr:GetAuthorizationToken"']
 
 
 def _policy_for(code: str, bucket: str) -> str:
@@ -308,7 +366,26 @@ def check_cdk(text: str) -> None:
         _need("encryption:" in body, "a Bucket lacks encryption")
     for m in re.finditer(r"new (?:sqs\.Queue|sns\.Topic)\(", code):
         _need("enforceSSL: true" in _call(code, m.end()), "a Queue or Topic lacks enforceSSL")
-    for m in re.finditer(r"\b(actions|resources)\s*:\s*\[([^\]]*)\]", code):
+    # the key policy of a KMS key and the ECR login statement may use Resource *
+    keys = set(re.findall(r"const (\w+) = new kms\.Key\(", code))
+    wild = code
+    for m in list(re.finditer(r"(\w+)\.addToResourcePolicy\(|new iam\.PolicyStatement\(", code))[::-1]:
+        body = _call(code, m.end())
+        if (m.group(1) in keys) or re.search(r"actions: \['ecr:GetAuthorizationToken'\]", body):
+            wild = wild.replace(body, "")
+    for m in re.finditer(r"new rds\.CfnDBInstance\(", code):
+        body = _call(code, m.end())
+        for want in (
+            "publiclyAccessible: false",
+            "storageEncrypted: true",
+            "manageMasterUserPassword: true",
+            "deletionProtection: true",
+        ):
+            _need(want in body, f"a database lacks {want}")
+        _need("masterUserPassword" not in body, "a database writes a password")
+    for m in re.finditer(r"new cloudtrail\.CfnTrail\(", code):
+        _need("enableLogFileValidation: true" in _call(code, m.end()), "a trail lacks log file validation")
+    for m in re.finditer(r"\b(actions|resources)\s*:\s*\[([^\]]*)\]", wild):
         _need(not re.search(r"'\*'", m.group(2)), f"wildcard in {m.group(1)}")
         if m.group(1) == "actions":
             _need(not re.search(r":\*'", m.group(2)), "service wildcard in actions")
@@ -316,7 +393,7 @@ def check_cdk(text: str) -> None:
 
 _CDK_ALIASES = frozenset(
     "acm apigwv2 authorizers integrations budgets cloudfront origins dynamodb iam kms lambda logs".split()
-    + "route53 targets s3 sns subs sqs".split()
+    + "route53 targets s3 sns subs sqs ec2 ecs rds cloudtrail".split()
 )
 
 

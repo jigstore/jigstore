@@ -74,9 +74,13 @@ Run all three before you finish. There is no build step.
    `P(...)` rule for every param: a regex or enum for text, bounds for numbers.
 2. A new resource kind needs an entry in `terraform.py`, `cfn.py` and `cdk.py`, and in `check.py`. The CDK text is not compiled in tests: `node --experimental-strip-types --check` on a golden `.ts` file checks the syntax, and `check_cdk` checks the structure.
 3. Add a case to `CASES` in `tests/test_blueprint.py`, refresh the golden files, and read them.
-4. No `Action: *`, no `Resource: *` (a KMS key policy is the one exception), and every bucket and queue needs
+4. No `Action: *`, no `Resource: *` (a KMS key policy and `ecr:GetAuthorizationToken` are the two exceptions, see `star_allowed` in `model.py`), and every bucket and queue needs
    a TLS-only policy. `check_plan` enforces this on every render.
-5. Add the pattern name to `USAGE.md` (names only), the README table and `CHANGELOG.md`.
+5. Add the pattern name to `USAGE.md` (names only, keep it under 1,200 characters), the README table
+   and `CHANGELOG.md`. A pattern that costs money sets `Plan.cost` to `paid`; the header, the MCP reply and
+   the CLI then say `COST: paid`. Keep the `{}` listing small: it shows names and required params only.
+6. In CDK, name no resource like an import alias (`logs`, `iam`, `s3`...): the variable would shadow it.
+   Kinds that CloudFormation has a resource for can reuse its properties through `L1` in `cdk.py`.
 
 ## Adding a chart type
 

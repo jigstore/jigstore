@@ -2,7 +2,7 @@
 # Starting point. Review before you deploy.
 # Cost: free. Drivers: none: IAM roles and the OIDC provider have no charge.
 # Secure defaults set: only one repository and branch can assume the role, audience sts.amazonaws.com, only the listed actions on the listed resources, one hour sessions.
-# Check: check the 2 actions and 2 resources; trust is repo:jigstore/site:ref:refs/heads/main.
+# Check: check the 2 actions and 2 resources; trust is repo:jigstore/site:ref:refs/heads/main; create_provider true fails if the account already has the GitHub provider (use false).
 
 terraform {
   required_version = ">= 1.5"

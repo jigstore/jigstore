@@ -27,6 +27,13 @@ OIDC = {
     "resources": ["arn:aws:s3:::my-site-bucket/*", "arn:aws:cloudfront::123456789012:distribution/E1ABCDEF"],
 }
 BUDGET = {"email": "me@example.com"}
+DB = {"vpc_id": "vpc-0abc1234", "subnet_ids": ["subnet-0abc1234", "subnet-0abc5678"], "client_sg": "sg-0abc1234"}
+SERVICE = {
+    "vpc_id": "vpc-0abc1234",
+    "subnet_ids": ["subnet-0abc1234", "subnet-0abc5678"],
+    "image": "123456789012.dkr.ecr.us-east-1.amazonaws.com/web:1.0",
+}
+PAID = ("vpc-nat", "rds-postgres", "rds-postgres-cmk", "ecs-fargate-service", "ecs-fargate-service-full")
 CASES = {
     "private-bucket": {"pattern": "private-bucket", "name": "assets"},
     "private-bucket-cmk": {"pattern": "private-bucket", "name": "assets", "params": {"encryption": "cmk"}},
@@ -55,8 +62,47 @@ CASES = {
         "name": "site-deploy",
         "params": {**OIDC, "create_provider": False},
     },
+    "vpc-private-subnets": {"pattern": "vpc-private-subnets", "name": "net"},
+    "vpc-private-subnets-nat": {
+        "pattern": "vpc-private-subnets",
+        "name": "net",
+        "params": {"nat_gateway": True, "azs": 3, "cidr": "10.20.0.0/16", "flow_log_retention_days": 90},
+    },
+    "rds-postgres": {"pattern": "rds-postgres", "name": "appdb", "params": DB},
+    "rds-postgres-cmk": {
+        "pattern": "rds-postgres",
+        "name": "appdb",
+        "params": {**DB, "encryption": "cmk", "multi_az": True, "engine_version": "17", "storage_gb": 100},
+    },
+    "ecs-fargate-service": {"pattern": "ecs-fargate-service", "name": "web", "params": SERVICE},
+    "ecs-fargate-service-full": {
+        "pattern": "ecs-fargate-service",
+        "name": "web",
+        "params": {
+            **SERVICE,
+            "size": "medium",
+            "desired_count": 2,
+            "allowed_source_sg": "sg-0abc9999",
+            "ecr_repository_arn": "arn:aws:ecr:us-east-1:123456789012:repository/web",
+            "task_actions": ["s3:GetObject"],
+            "task_resources": ["arn:aws:s3:::data-bucket/*"],
+            "readonly_root": False,
+        },
+    },
+    "cloudtrail-baseline": {"pattern": "cloudtrail-baseline", "name": "audit"},
+    "cloudtrail-baseline-cmk": {
+        "pattern": "cloudtrail-baseline",
+        "name": "audit",
+        "params": {"encryption": "cmk", "multi_region": False, "data_event_buckets": ["arn:aws:s3:::my-data"]},
+    },
 }
-REQUIRED = {"static-site": SITE, "budget-alarm": BUDGET, "github-oidc-deploy-role": OIDC}
+REQUIRED = {
+    "static-site": SITE,
+    "budget-alarm": BUDGET,
+    "github-oidc-deploy-role": OIDC,
+    "rds-postgres": DB,
+    "ecs-fargate-service": SERVICE,
+}
 INJECTIONS = [
     'x"}\nresource "aws_iam_user" "evil" {',
     "a${b}",
@@ -75,7 +121,7 @@ INJECTIONS = [
     "*",
 ]
 NAME_ONLY = ["UPPER", "a--b", "a-", "-a"]  # fine as an attribute name, not as a resource name
-COMPLIANCE = re.compile(r"complian|\bCIS\b|\bSOC\b|HIPAA|PCI|hardened|certified|guarantee", re.I)
+COMPLIANCE = re.compile(r"complian|\bCIS\b|\bSOC\b|HIPAA|\bPCI\b|hardened|certified|guarantee", re.I)
 
 
 def out(spec, fmt):
@@ -134,7 +180,7 @@ class Contract(unittest.TestCase):
                     self.assertRegex(text, r"(#|//) Starting point") if text.startswith(("#", "//")) else None
                     self.assertIn("jigstore blueprint", text)
                     self.assertRegex(text, r"spec hash [0-9a-f]{12}")
-                    self.assertRegex(text, r"[Cc]ost\W+(free|low|paid)")
+                    self.assertRegex(text, r"(?i)cost\W+(free|low|paid)")
                     self.assertIsNone(COMPLIANCE.search(text))
 
     def test_deterministic_and_hash_follows_the_spec(self):
@@ -194,8 +240,9 @@ class SecurityProperties(unittest.TestCase):
                         acts = st["Action"] if isinstance(st["Action"], list) else [st["Action"]]
                         self.assertNotIn("*", acts)
                         if r.kind != "kms_key":
-                            self.assertNotEqual(st["Resource"], "*")
-                            self.assertNotIn("*", st["Resource"] if isinstance(st["Resource"], list) else [])
+                            if st["Action"] != ["ecr:GetAuthorizationToken"]:  # the one documented exception
+                                self.assertNotEqual(st["Resource"], "*")
+                                self.assertNotIn("*", st["Resource"] if isinstance(st["Resource"], list) else [])
                             if st["Effect"] == "Allow":
                                 self.assertNotEqual(st.get("Principal"), "*")
                                 self.assertFalse(any(a.endswith(":*") for a in acts))
@@ -325,6 +372,329 @@ class NewPatterns(unittest.TestCase):
         notes = json.loads(js)["Resources"]["Budget"]["Properties"]["NotificationsWithSubscribers"]
         self.assertEqual([n["Notification"]["NotificationType"] for n in notes], ["ACTUAL", "FORECASTED"])
         self.assertIn("me@example.com", ts)
+
+
+def tpl(name, fmt="json"):
+    return json.loads(out({**CASES[name], "target": "aws-cfn"}, fmt))["Resources"]
+
+
+class NetworkAndData(unittest.TestCase):
+    """Item C: vpc, rds, ecs and cloudtrail."""
+
+    def kinds(self, name):
+        return [r.kind for r in build(normalize(CASES[name], "tf")).resources]
+
+    def test_cost_flags_and_paid_is_loud(self):
+        want = {
+            "vpc-private-subnets": "low",
+            "vpc-private-subnets-nat": "paid",
+            "rds-postgres": "paid",
+            "ecs-fargate-service": "paid",
+            "cloudtrail-baseline": "free",
+            "cloudtrail-baseline-cmk": "paid",  # data events are billed
+        }
+        for name, flag in want.items():
+            plan = build(normalize(CASES[name], "tf"))
+            self.assertEqual(plan.cost, flag, name)
+            texts = check_all(self, CASES[name])
+            for text in texts:
+                with self.subTest(name):
+                    self.assertEqual("COST: paid" in text, flag == "paid")
+            if flag == "paid":
+                for text in texts:
+                    self.assertRegex(text.split("\n", 4)[2], r"COST: paid\. .*Drivers: ")
+                brief = registry.get("blueprint").brief(CASES[name], "tf").splitlines()
+                self.assertEqual(len(brief), 3)
+                self.assertTrue(brief[1].startswith("COST: paid ("), brief[1])
+                self.assertNotRegex(" ".join(plan.drivers), r"\$|\d+ ?(USD|dollars)")
+        nat = build(normalize(CASES["vpc-private-subnets-nat"], "tf"))
+        self.assertTrue(any("NAT gateway" in d for d in nat.drivers))
+        self.assertIn(
+            "COST: paid", tpl("rds-postgres", "json") and out({**CASES["rds-postgres"], "target": "aws-cfn"}, "json")
+        )
+
+    def test_cli_and_mcp_say_paid(self):
+        err = io.StringIO()
+        with redirect_stderr(err), redirect_stdout(io.StringIO()):
+            main(["blueprint", json.dumps(CASES["rds-postgres"])])
+        self.assertIn("COST: paid", err.getvalue())
+        with tempfile.TemporaryDirectory() as d:
+            os.environ["JIGSTORE_OUT_DIR"] = d
+            try:
+                text = call_jig({"jig": "blueprint", "spec": CASES["ecs-fargate-service"]})[0]["text"]
+            finally:
+                del os.environ["JIGSTORE_OUT_DIR"]
+        self.assertEqual(len(text.splitlines()), 4)
+        self.assertIn("COST: paid", text.splitlines()[2])
+
+    def test_vpc_defaults_have_no_internet_path(self):
+        kinds = self.kinds("vpc-private-subnets")
+        for gone in ("nat", "igw", "eip"):
+            self.assertNotIn(gone, kinds)
+        self.assertEqual(kinds.count("subnet"), 2)
+        self.assertEqual(kinds.count("vpc_endpoint"), 2)
+        self.assertEqual(kinds.count("default_sg"), 1)
+        tf, _, js, ts = check_all(self, CASES["vpc-private-subnets"])
+        self.assertNotIn("Nat", " ".join(tpl("vpc-private-subnets")))
+        self.assertIn("natGateways: 0", ts)
+        self.assertIn("restrictDefaultSecurityGroup: true", ts)
+        self.assertIn("PRIVATE_ISOLATED", ts)
+        self.assertRegex(tf, r'resource "aws_default_security_group" "default_sg" \{\n  vpc_id = aws_vpc.vpc.id\n\}')
+        self.assertNotIn("0.0.0.0/0", tf + js + ts)
+        res = tpl("vpc-private-subnets")
+        self.assertEqual(res["FlowLogs"]["Properties"]["RetentionInDays"], 14)
+        self.assertIn("KmsKeyId", res["FlowLogs"]["Properties"])
+        self.assertIn("encryptionKey: key", ts)
+        self.assertEqual(res["FlowLog"]["Properties"]["TrafficType"], "ALL")
+        self.assertIn(
+            "CloudFormation cannot empty the default security group", out(CASES["vpc-private-subnets"], "yaml")
+        )
+
+    def test_vpc_nat_is_opt_in_and_azs_are_bounded(self):
+        kinds = self.kinds("vpc-private-subnets-nat")
+        self.assertEqual((kinds.count("nat"), kinds.count("igw"), kinds.count("eip")), (1, 1, 1))
+        self.assertEqual(kinds.count("subnet"), 4)  # three private and one public
+        tf, _, js, ts = check_all(self, CASES["vpc-private-subnets-nat"])
+        self.assertIn("natGateways: 1", ts)
+        self.assertIn("10.20.240.0/24", tf)
+        res = tpl("vpc-private-subnets-nat")
+        self.assertEqual(res["PublicRoute"]["DependsOn"], "IgwAttachment")
+        self.assertEqual(res["NatIp"]["DependsOn"], "IgwAttachment")
+        for azs in (1, 4):
+            with self.assertRaises(SpecError):
+                out({"pattern": "vpc-private-subnets", "name": "nn", "params": {"azs": azs}}, "tf")
+        for cidr in (
+            "10.0.0.0/8",
+            "192.168.0.0/16",
+            "10.256.0.0/16",
+            "10.0.0.0/24",
+            "10.0.1.0/16",
+            "10.0.0.0/16 ",
+            "010.0.0.0/16",
+        ):
+            with self.subTest(cidr), self.assertRaises(SpecError):
+                out({"pattern": "vpc-private-subnets", "name": "nn", "params": {"cidr": cidr}}, "tf")
+        for cidr in ("10.0.0.0/16", "10.255.0.0/16", "10.7.0.0/16"):
+            check.check_hcl(out({"pattern": "vpc-private-subnets", "name": "nn", "params": {"cidr": cidr}}, "tf"))
+
+    def test_rds_is_private_encrypted_and_has_no_password(self):
+        for name in ("rds-postgres", "rds-postgres-cmk"):
+            tf, yaml, js, ts = check_all(self, CASES[name])
+            db = tpl(name)["Db"]["Properties"]
+            self.assertIs(db["PubliclyAccessible"], False)
+            self.assertIs(db["StorageEncrypted"], True)
+            self.assertIs(db["ManageMasterUserPassword"], True)
+            self.assertIs(db["DeletionProtection"], True)
+            self.assertGreaterEqual(db["BackupRetentionPeriod"], 1)
+            self.assertEqual(tpl(name)["Params"]["Properties"]["Parameters"], {"rds.force_ssl": "1"})
+            self.assertEqual(tpl(name)["Db"]["DeletionPolicy"], "Snapshot")
+            for text in (tf, yaml, js, ts):
+                self.assertNotRegex(text, r"(?<!manage_)(?<!Manage)(?<!manage)master_?user_?password")
+                self.assertNotRegex(text, r"(?i)\bpassword\b\s*[=:]")
+            self.assertIn("rds.force_ssl", tf)
+            self.assertIn("manage_master_user_password", tf)
+            self.assertIn("rds.CfnDBInstance", ts)
+        self.assertNotIn("KmsKeyId", tpl("rds-postgres")["Db"]["Properties"])
+        self.assertIn("KmsKeyId", tpl("rds-postgres-cmk")["Db"]["Properties"])
+        self.assertEqual(tpl("rds-postgres-cmk")["Db"]["Properties"]["MultiAZ"], True)
+        sg = tpl("rds-postgres")["DbSg"]["Properties"]
+        self.assertEqual(sg["SecurityGroupIngress"][0]["SourceSecurityGroupId"], "sg-0abc1234")
+        self.assertNotIn("CidrIp", sg["SecurityGroupIngress"][0])
+
+    def test_rds_needs_its_network_params(self):
+        base = {"pattern": "rds-postgres", "name": "dd"}
+        bad = [
+            {},
+            {"vpc_id": "vpc-0abc1234"},
+            {**DB, "subnet_ids": ["subnet-0abc1234"]},
+            {**DB, "subnet_ids": ["subnet-0abc1234"] * 7},
+            {**DB, "subnet_ids": "subnet-0abc1234"},
+            {**DB, "vpc_id": "vpc-*"},
+            {**DB, "client_sg": "0.0.0.0/0"},
+            {**DB, "client_sg": "*"},
+            {**DB, "instance_class": "db.x1.32xlarge"},
+            {**DB, "storage_gb": 19},
+            {**DB, "backup_retention_days": 0},
+            {**DB, "backup_retention_days": 36},
+            {**DB, "db_name": "1app"},
+            {**DB, "publicly_accessible": True},
+            {**DB, "password": "x"},
+        ]
+        for params in bad:
+            with self.subTest(params=params), self.assertRaises(SpecError):
+                out({**base, "params": params}, "tf")
+
+    def test_ecs_is_private_with_a_small_task_role(self):
+        tf, _, js, ts = check_all(self, CASES["ecs-fargate-service"])
+        res = tpl("ecs-fargate-service")
+        net = res["Service"]["Properties"]["NetworkConfiguration"]["AwsvpcConfiguration"]
+        self.assertEqual(net["AssignPublicIp"], "DISABLED")
+        self.assertIn("assign_public_ip = false", tf)
+        task = res["TaskRole"]["Properties"]
+        self.assertNotIn("Policies", task)  # no permissions at all by default
+        self.assertEqual(
+            res["ExecRole"]["Properties"]["Policies"][0]["PolicyDocument"]["Statement"][0]["Action"],
+            ["logs:CreateLogStream", "logs:PutLogEvents"],
+        )
+        self.assertNotIn("SecurityGroupIngress", res["SvcSg"]["Properties"])
+        self.assertEqual(res["SvcSg"]["Properties"]["SecurityGroupEgress"][0]["FromPort"], 443)
+        self.assertEqual(res["Service"]["DependsOn"], ["TaskLogs"])
+        cdef = res["Task"]["Properties"]["ContainerDefinitions"][0]
+        self.assertIs(cdef["ReadonlyRootFilesystem"], True)
+        self.assertEqual(cdef["LogConfiguration"]["LogDriver"], "awslogs")
+        self.assertIn("readonlyRootFilesystem = true", tf)
+        self.assertIn("ecs.CfnService", ts)
+
+    def test_ecs_full_spec_and_the_one_wildcard_exception(self):
+        tf, _, js, ts = check_all(self, CASES["ecs-fargate-service-full"])
+        res = tpl("ecs-fargate-service-full")
+        st = res["ExecRole"]["Properties"]["Policies"][0]["PolicyDocument"]["Statement"]
+        stars = [x for x in st if x["Resource"] == "*"]
+        self.assertEqual([x["Action"] for x in stars], [["ecr:GetAuthorizationToken"]])
+        pull = [x for x in st if x["Sid"] == "PullOneImageRepository"][0]
+        self.assertEqual(pull["Resource"], "arn:aws:ecr:us-east-1:123456789012:repository/web")
+        self.assertEqual(
+            res["TaskRole"]["Properties"]["Policies"][0]["PolicyDocument"]["Statement"][0]["Action"], ["s3:GetObject"]
+        )
+        self.assertEqual(res["SvcSg"]["Properties"]["SecurityGroupIngress"][0]["SourceSecurityGroupId"], "sg-0abc9999")
+        self.assertEqual(res["Task"]["Properties"]["Cpu"], "512")
+        for text in (tf, js, ts):
+            self.assertNotIn("Resource = *", text)
+        # a wildcard with any other action is still refused
+        from jigstore.blueprint.model import Resource, check_statements
+
+        for acts in (["ecr:GetAuthorizationToken", "ecr:BatchGetImage"], ["ecr:*"], ["s3:GetObject"]):
+            bad = Resource(
+                "iam_role", "r", {"statements": [{"Sid": "x", "Effect": "Allow", "Action": acts, "Resource": "*"}]}
+            )
+            with self.assertRaises(SpecError):
+                check_statements(bad)
+
+    def test_ecs_bad_params(self):
+        base = {"pattern": "ecs-fargate-service", "name": "ww"}
+        bad = [
+            {},
+            {**SERVICE, "image": "Nginx"},
+            {**SERVICE, "image": "a..b"},
+            {**SERVICE, "image": "x y"},
+            {**SERVICE, "image": "repo/app:latest\n"},
+            {**SERVICE, "container_port": 0},
+            {**SERVICE, "container_port": 65536},
+            {**SERVICE, "desired_count": 11},
+            {**SERVICE, "size": "huge"},
+            {**SERVICE, "subnet_ids": []},
+            {**SERVICE, "allowed_source_sg": "0.0.0.0/0"},
+            {**SERVICE, "task_actions": ["s3:GetObject"]},
+            {**SERVICE, "task_resources": ["arn:aws:s3:::b/*"]},
+            {**SERVICE, "task_actions": ["s3:*"], "task_resources": ["arn:aws:s3:::b/*"]},
+            {**SERVICE, "task_actions": ["s3:GetObject"], "task_resources": ["*"]},
+            {**SERVICE, "ecr_repository_arn": "*"},
+            {**SERVICE, "ecr_repository_arn": "arn:aws:ecr:*:123456789012:repository/web"},
+        ]
+        for params in bad:
+            with self.subTest(params=params), self.assertRaises(SpecError):
+                out({**base, "params": params}, "tf")
+        ok = out({**base, "params": {**SERVICE, "public_ip": True}}, "yaml")
+        self.assertIn("ENABLED", ok)
+        self.assertIn(
+            "public IPv4", " ".join(build(normalize({**base, "params": {**SERVICE, "public_ip": True}}, "tf")).drivers)
+        )
+
+    def test_cloudtrail_bucket_policy_and_validation(self):
+        tf, _, js, ts = check_all(self, CASES["cloudtrail-baseline"])
+        res = tpl("cloudtrail-baseline")
+        trail = res["Trail"]["Properties"]
+        self.assertIs(trail["EnableLogFileValidation"], True)
+        self.assertIs(trail["IsMultiRegionTrail"], True)
+        self.assertNotIn("EventSelectors", trail)  # no data events by default
+        self.assertEqual(res["Trail"]["DependsOn"], ["LogsPolicy"])
+        allow = [x for x in res["LogsPolicy"]["Properties"]["PolicyDocument"]["Statement"] if x["Effect"] == "Allow"]
+        self.assertEqual({x["Principal"]["Service"] for x in allow}, {"cloudtrail.amazonaws.com"})
+        for x in allow:
+            self.assertIn("aws:SourceArn", x["Condition"]["StringEquals"])
+            self.assertNotIn("*", x["Action"])
+        self.assertIn('":trail/", "audit"', json.dumps(allow[0]["Condition"]))
+        self.assertRegex(tf, r"depends_on\s+= \[aws_s3_bucket_policy.logs_policy\]")
+        self.assertIn("enable_log_file_validation", tf)
+        self.assertEqual(ts.count("addToResourcePolicy"), 2)
+        self.assertIn("trail.node.addDependency(logsBucket)", ts)
+        self.assertEqual(res["LogsBucket"]["DeletionPolicy"], "Retain")
+
+    def test_cloudtrail_cmk_and_data_events(self):
+        tf, _, js, ts = check_all(self, CASES["cloudtrail-baseline-cmk"])
+        res = tpl("cloudtrail-baseline-cmk")
+        trail = res["Trail"]["Properties"]
+        self.assertIs(trail["IsMultiRegionTrail"], False)
+        sel = trail["EventSelectors"][0]
+        self.assertEqual(sel["DataResources"][0]["Values"], ["arn:aws:s3:::my-data/"])
+        self.assertIn("KMSKeyId", trail)
+        sids = [x["Sid"] for x in res["Key"]["Properties"]["KeyPolicy"]["Statement"]]
+        self.assertEqual(sids, ["AccountAdmin", "TrailEncrypts", "TrailDescribesKey"])
+        plan = build(normalize(CASES["cloudtrail-baseline-cmk"], "tf"))
+        self.assertTrue(any("data events" in d for d in plan.drivers))
+        self.assertTrue(any("KMS" in d for d in plan.drivers))
+        self.assertIn("data_resource", tf)
+        self.assertIn("kmsKeyId: key.keyArn", ts)
+
+    def test_cloudtrail_bad_params(self):
+        base = {"pattern": "cloudtrail-baseline", "name": "tt"}
+        for params in (
+            {"data_event_buckets": []},
+            {"data_event_buckets": ["*"]},
+            {"data_event_buckets": ["arn:aws:s3:::"]},
+            {"data_event_buckets": ["arn:aws:s3:::b/*"]},
+            {"data_event_buckets": ["arn:aws:s3:::b"] * 11},
+            {"multi_region": "yes"},
+            {"encryption": "none"},
+        ):
+            with self.subTest(params=params), self.assertRaises(SpecError):
+                out({**base, "params": params}, "tf")
+
+    def test_oidc_header_warns_about_an_existing_provider(self):
+        self.assertIn(
+            "fails if the account already has the GitHub provider", out(CASES["github-oidc-deploy-role"], "tf")
+        )
+        self.assertNotIn(
+            "already has the GitHub provider", out(CASES["github-oidc-deploy-role-existing-provider"], "tf")
+        )
+
+    def test_cdk_checker_catches_new_mistakes(self):
+        db = out({**CASES["rds-postgres"], "target": "aws-cdk"}, "ts")
+        trail = out({**CASES["cloudtrail-baseline"], "target": "aws-cdk"}, "ts")
+        full = out({**CASES["ecs-fargate-service-full"], "target": "aws-cdk"}, "ts")
+        check.check_cdk(full)
+        for bad in (
+            db.replace("publiclyAccessible: false", "publiclyAccessible: true"),
+            db.replace("storageEncrypted: true", "storageEncrypted: false"),
+            trail.replace("enableLogFileValidation: true", "enableLogFileValidation: false"),
+            full.replace("actions: ['ecr:GetAuthorizationToken']", "actions: ['ecr:BatchGetImage']"),
+        ):
+            with self.assertRaises(AssertionError):
+                check.check_cdk(bad)
+
+    def test_cfn_and_hcl_checkers_catch_new_mistakes(self):
+        good = json.loads(out({**CASES["rds-postgres"], "target": "aws-cfn"}, "json"))
+        for mutate in (
+            lambda t: t["Resources"]["Db"]["Properties"].update(PubliclyAccessible=True),
+            lambda t: t["Resources"]["Db"]["Properties"].update(MasterUserPassword="x"),
+            lambda t: t["Resources"]["Db"]["Properties"].update(DeletionProtection=False),
+            lambda t: t["Resources"]["DbSg"]["Properties"]["SecurityGroupIngress"][0].update(CidrIp="0.0.0.0/0"),
+            lambda t: t["Resources"]["Db"].update(DependsOn="Nowhere"),
+        ):
+            t = json.loads(json.dumps(good))
+            mutate(t)
+            with self.assertRaises(AssertionError):
+                check.check_cfn(t)
+        tf = out(CASES["rds-postgres"], "tf")
+        for bad in (
+            tf.replace("publicly_accessible", "publicly_accessible = true #"),
+            tf.replace("storage_encrypted  ", "storage_encrypted_x"),
+            tf.replace("security_groups = ", "cidr_blocks = ", 1)
+            if False
+            else tf.replace("ingress {", 'ingress {\n    cidr_blocks = ["0.0.0.0/0"]'),
+        ):
+            with self.assertRaises(AssertionError):
+                check.check_hcl(bad)
 
 
 class CdkOutput(unittest.TestCase):
@@ -537,12 +907,20 @@ class Discovery(unittest.TestCase):
     def test_empty_spec_lists_patterns_and_params(self):
         jig = registry.get("blueprint")
         text = jig.listing({})
-        self.assertLess(len(text), 2300)
+        self.assertLess(len(text), 1300)
+        self.assertNotIn("max_receive", text)  # params come with {"pattern": ...}, not in the listing
         for name in PATTERNS:
             self.assertIn(name, text)
         self.assertIsNone(jig.listing({"pattern": "x"}))
         with self.assertRaisesRegex(SpecError, "private-bucket"):
             jig.render({}, "tf")
+
+    def test_a_pattern_alone_lists_its_params(self):
+        for name, pat in PATTERNS.items():
+            with self.subTest(name), self.assertRaises(SpecError) as cm:
+                out({"pattern": name}, "tf")
+            for p in pat.params:
+                self.assertIn(p.name, str(cm.exception))
 
     def test_missing_param_error_lists_that_patterns_params(self):
         with self.assertRaisesRegex(SpecError, r"hosted_zone_id\* a Route 53"):

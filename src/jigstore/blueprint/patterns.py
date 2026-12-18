@@ -7,7 +7,7 @@ customer-managed key builds it the same way, so the secure defaults live in one 
 from __future__ import annotations
 
 from ..chart.render import SpecError
-from .model import Join, P, Pattern, Plan, Pseudo, Ref, Resource, account_root, tls_deny
+from .model import Az, Join, P, Pattern, Plan, Pseudo, Ref, Resource, account_root, tls_deny
 
 DOMAIN_RE = r"(?=.{4,100}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}"
 ZONE_RE = r"Z[A-Z0-9]{5,30}"
@@ -16,8 +16,11 @@ PRICE_CLASS = {"100": "PriceClass_100", "200": "PriceClass_200", "all": "PriceCl
 CMK_COST = "KMS key monthly fee and KMS requests"
 
 
-def cmk(label: str) -> Resource:
-    """A customer-managed KMS key. The key policy is the one place `Resource *` and `kms:*` are allowed."""
+def cmk(label: str, extra: tuple = ()) -> Resource:
+    """A customer-managed KMS key. The key policy is the one place `Resource *` and `kms:*` are allowed.
+
+    `extra` adds service statements (CloudWatch Logs, CloudTrail) next to the account statement.
+    """
     statement = {
         "Sid": "AccountAdmin",
         "Effect": "Allow",
@@ -25,7 +28,7 @@ def cmk(label: str) -> Resource:
         "Action": "kms:*",
         "Resource": "*",
     }
-    return Resource("kms_key", "key", {"description": f"Key for {label}", "statements": [statement]})
+    return Resource("kms_key", "key", {"description": f"Key for {label}", "statements": [statement, *extra]})
 
 
 def private_bucket(
@@ -474,7 +477,439 @@ def _oidc(name, p) -> Plan:
         "one hour sessions",
     ]
     review = f"check the {len(p['actions'])} actions and {len(p['resources'])} resources; trust is {sub}"
+    if p["create_provider"]:
+        review += "; create_provider true fails if the account already has the GitHub provider (use false)"
     return Plan(out, "free", ["none: IAM roles and the OIDC provider have no charge"], defaults, review)
+
+
+# ---------------------------------------------------------------- vpc-private-subnets
+
+VPC_RE = r"10\.(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.0\.0/16"
+VPC_ID_RE = r"vpc-[0-9a-f]{8,17}"
+SUBNET_ID_RE = r"subnet-[0-9a-f]{8,17}"
+SG_ID_RE = r"sg-[0-9a-f]{8,17}"
+KMS_USE = ["kms:Encrypt*", "kms:Decrypt*", "kms:ReEncrypt*", "kms:GenerateDataKey*", "kms:Describe*"]
+
+
+def log_group_arn(group: str) -> Join:
+    return Join(("arn:aws:logs:", Pseudo("region"), ":", Pseudo(), ":log-group:", group))
+
+
+def _vpc(name, p) -> Plan:
+    octet, azs, nat = p["cidr"].split(".")[1], p["azs"], p["nat_gateway"]
+    group = f"/aws/vpc/{name}-flow"
+    logs_allow = {
+        "Sid": "AllowFlowLogGroup",
+        "Effect": "Allow",
+        "Principal": {"Service": Join(("logs.", Pseudo("region"), ".amazonaws.com"))},
+        "Action": KMS_USE,
+        "Resource": "*",
+        "Condition": {"ArnEquals": {"kms:EncryptionContext:aws:logs:arn": log_group_arn(group)}},
+    }
+    out = [cmk(f"{name} flow logs", (logs_allow,))]
+    out.append(
+        Resource(
+            "log_group", "flow_logs", {"name": group, "days": p["flow_log_retention_days"], "kms": Ref("key", "arn")}
+        )
+    )
+    out.append(
+        Resource(
+            "iam_role",
+            "flow_role",
+            {
+                "name": f"{name}-flow-logs",
+                "trust": [
+                    {
+                        "Effect": "Allow",
+                        "Principal": {"Service": "vpc-flow-logs.amazonaws.com"},
+                        "Action": "sts:AssumeRole",
+                    }
+                ],
+                "policy_name": "write-flow-logs",
+                "statements": [
+                    {
+                        "Sid": "WriteFlowLogs",
+                        "Effect": "Allow",
+                        "Action": ["logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams"],
+                        "Resource": Join((log_group_arn(group), ":*")),
+                    }
+                ],
+            },
+        )
+    )
+    out.append(
+        Resource(
+            "vpc",
+            "vpc",
+            {
+                "name": name,
+                "cidr": p["cidr"],
+                "azs": azs,
+                "nat": nat,
+                "log_group": Ref("flow_logs", "arn"),
+                "role": Ref("flow_role", "arn"),
+            },
+        )
+    )
+    private = []
+    for i in range(azs):
+        sub = f"private_{i + 1}"
+        private.append(sub)
+        out.append(
+            Resource(
+                "subnet",
+                sub,
+                {
+                    "name": f"{name}-private-{i + 1}",
+                    "vpc": Ref("vpc"),
+                    "cidr": f"10.{octet}.{16 * i}.0/20",
+                    "az": Az(i),
+                    "public": False,
+                },
+            )
+        )
+    out.append(Resource("route_table", "private_rt", {"name": f"{name}-private", "vpc": Ref("vpc")}))
+    out += [Resource("rt_assoc", f"{sub}_assoc", {"subnet": Ref(sub), "rt": Ref("private_rt")}) for sub in private]
+    if nat:
+        out.append(
+            Resource(
+                "subnet",
+                "public_1",
+                {
+                    "name": f"{name}-public-1",
+                    "vpc": Ref("vpc"),
+                    "cidr": f"10.{octet}.240.0/24",
+                    "az": Az(0),
+                    "public": True,
+                },
+            )
+        )
+        out.append(Resource("igw", "igw", {"name": name, "vpc": Ref("vpc")}))
+        out.append(Resource("route_table", "public_rt", {"name": f"{name}-public", "vpc": Ref("vpc")}))
+        out.append(Resource("rt_assoc", "public_1_assoc", {"subnet": Ref("public_1"), "rt": Ref("public_rt")}))
+        out.append(
+            Resource(
+                "route",
+                "public_route",
+                {"rt": Ref("public_rt"), "dest": "0.0.0.0/0", "via": "igw", "target": Ref("igw")},
+            )
+        )
+        out.append(Resource("eip", "nat_ip", {"name": f"{name}-nat", "after": Ref("igw")}))
+        out.append(
+            Resource(
+                "nat",
+                "nat",
+                {"name": name, "eip": Ref("nat_ip", "alloc"), "subnet": Ref("public_1"), "after": Ref("igw")},
+            )
+        )
+        out.append(
+            Resource(
+                "route",
+                "private_route",
+                {"rt": Ref("private_rt"), "dest": "0.0.0.0/0", "via": "nat", "target": Ref("nat")},
+            )
+        )
+    for svc in ("s3", "dynamodb"):
+        out.append(
+            Resource(
+                "vpc_endpoint",
+                f"{svc}_endpoint",
+                {
+                    "vpc": Ref("vpc"),
+                    "service": Join(("com.amazonaws.", Pseudo("region"), f".{svc}")),
+                    "rts": [Ref("private_rt")],
+                },
+            )
+        )
+    out.append(Resource("default_sg", "default_sg", {"vpc": Ref("vpc")}))
+    out.append(
+        Resource(
+            "flow_log", "flow_log", {"vpc": Ref("vpc"), "log_group": Ref("flow_logs"), "role": Ref("flow_role", "arn")}
+        )
+    )
+    drivers = [CMK_COST, "CloudWatch Logs ingestion and storage for the flow logs"]
+    defaults = [
+        "private subnets only, no public IPs"
+        if not nat
+        else "private subnets plus one public subnet for the NAT gateway",
+        "no internet gateway or NAT gateway" if not nat else "one NAT gateway for all private subnets",
+        "S3 and DynamoDB gateway endpoints",
+        "flow logs to an encrypted log group",
+        "default security group has no rules (Terraform and CDK)",
+    ]
+    review = "the CIDR must not overlap a network you will connect to"
+    if nat:
+        drivers = ["NAT gateway hours and data processed", "Elastic IP address of the NAT gateway"] + drivers
+        review = "the NAT gateway is billed by the hour: drop nat_gateway if nothing in the subnets needs the internet"
+    return Plan(out, "paid" if nat else "low", drivers, defaults, review)
+
+
+# ---------------------------------------------------------------- rds-postgres
+
+DB_CLASSES = ("db.t4g.micro", "db.t4g.small", "db.t4g.medium", "db.t4g.large", "db.m7g.large", "db.r7g.large")
+DB_NAME_RE = r"[a-z][a-z0-9_]{0,62}"
+DB_PORT = 5432
+
+
+def _rds(name, p) -> Plan:
+    use_cmk = p["encryption"] == "cmk"
+    out = [cmk(f"{name} database")] if use_cmk else []
+    out.append(
+        Resource(
+            "security_group",
+            "db_sg",
+            {
+                "name": f"{name}-db",
+                "description": "PostgreSQL from one client security group",
+                "vpc": p["vpc_id"],
+                "ingress": [{"port": DB_PORT, "source": p["client_sg"]}],
+                "egress": [],
+            },
+        )
+    )
+    out.append(Resource("db_subnet_group", "subnets", {"name": name, "subnets": list(p["subnet_ids"])}))
+    out.append(
+        Resource(
+            "db_param_group",
+            "params",
+            {
+                "name": f"{name}-pg{p['engine_version']}",
+                "family": f"postgres{p['engine_version']}",
+                "params": {"rds.force_ssl": "1"},
+            },
+        )
+    )
+    out.append(
+        Resource(
+            "db_instance",
+            "db",
+            {
+                "name": name,
+                "instance_class": p["instance_class"],
+                "storage_gb": p["storage_gb"],
+                "engine_version": p["engine_version"],
+                "db_name": p["db_name"],
+                "backup_days": p["backup_retention_days"],
+                "multi_az": p["multi_az"],
+                "kms": Ref("key", "arn") if use_cmk else None,
+                "subnet_group": Ref("subnets", "name"),
+                "sg": Ref("db_sg"),
+                "param_group": Ref("params", "name"),
+            },
+        )
+    )
+    drivers = ["RDS instance hours", "RDS storage and backup storage", "Secrets Manager secret monthly fee"]
+    drivers += ["a second instance for Multi-AZ"] if p["multi_az"] else []
+    drivers += [CMK_COST] if use_cmk else []
+    defaults = [
+        "storage encrypted",
+        "not publicly accessible",
+        "master password kept in Secrets Manager, never in the spec or the output",
+        "TLS required by the parameter group",
+        f"backups kept {p['backup_retention_days']} days",
+        "deletion protection on, final snapshot kept",
+        "only the client security group can connect",
+    ]
+    review = "the subnets must be private (no route to an internet gateway); the password is in Secrets Manager"
+    return Plan(out, "paid", drivers, defaults, review)
+
+
+# ---------------------------------------------------------------- ecs-fargate-service
+
+IMAGE_RE = r"(?!.*\.\.)[a-z0-9][a-z0-9._/-]{0,199}(?::[A-Za-z0-9_.-]{1,128})?(?:@sha256:[0-9a-f]{64})?"
+ECR_ARN_RE = r"arn:aws:ecr:[a-z0-9-]{5,20}:[0-9]{12}:repository/[a-z0-9][a-z0-9._/-]{1,200}"
+SIZES = {"small": (256, 512), "medium": (512, 1024), "large": (1024, 2048)}
+
+
+def _ecs_trust():
+    return [{"Effect": "Allow", "Principal": {"Service": "ecs-tasks.amazonaws.com"}, "Action": "sts:AssumeRole"}]
+
+
+def _ecs(name, p) -> Plan:
+    repo, acts, rsrc = p["ecr_repository_arn"], p["task_actions"], p["task_resources"]
+    if (acts is None) != (rsrc is None):
+        raise SpecError('params "task_actions" and "task_resources" go together: give both or neither')
+    cpu, mem = SIZES[p["size"]]
+    group = f"/ecs/{name}"
+    exec_statements = [
+        {
+            "Sid": "WriteOwnLogs",
+            "Effect": "Allow",
+            "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+            "Resource": Join((log_group_arn(group), ":*")),
+        }
+    ]
+    if repo:
+        exec_statements.append(
+            {
+                "Sid": "PullOneImageRepository",
+                "Effect": "Allow",
+                "Action": ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"],
+                "Resource": repo,
+            }
+        )
+        exec_statements.append(
+            {"Sid": "EcrLogin", "Effect": "Allow", "Action": ["ecr:GetAuthorizationToken"], "Resource": "*"}
+        )
+    task_statements = (
+        [{"Sid": "TaskAccess", "Effect": "Allow", "Action": list(acts), "Resource": list(rsrc)}] if acts else []
+    )
+    ingress = [{"port": p["container_port"], "source": p["allowed_source_sg"]}] if p["allowed_source_sg"] else []
+    out = [
+        Resource("log_group", "task_logs", {"name": group, "days": p["log_retention_days"], "kms": None}),
+        Resource(
+            "iam_role",
+            "exec_role",
+            {"name": f"{name}-exec", "trust": _ecs_trust(), "policy_name": "run-task", "statements": exec_statements},
+        ),
+        Resource(
+            "iam_role",
+            "task_role",
+            {
+                "name": f"{name}-task",
+                "trust": _ecs_trust(),
+                "policy_name": "task-access",
+                "statements": task_statements,
+            },
+        ),
+        Resource("ecs_cluster", "cluster", {"name": name}),
+        Resource(
+            "task_def",
+            "task",
+            {
+                "family": name,
+                "cpu": cpu,
+                "memory": mem,
+                "exec_role": Ref("exec_role", "arn"),
+                "task_role": Ref("task_role", "arn"),
+                "container": name,
+                "image": p["image"],
+                "port": p["container_port"],
+                "readonly_root": p["readonly_root"],
+                "log_group": group,
+                "after": [Ref("task_logs", "arn")],
+            },
+        ),
+        Resource(
+            "security_group",
+            "svc_sg",
+            {
+                "name": f"{name}-svc",
+                "description": "Fargate tasks",
+                "vpc": p["vpc_id"],
+                "ingress": ingress,
+                "egress": [{"port": 443, "cidr": "0.0.0.0/0"}],
+            },
+        ),
+        Resource(
+            "ecs_service",
+            "service",
+            {
+                "name": name,
+                "cluster": Ref("cluster"),
+                "task_def": Ref("task", "arn"),
+                "count": p["desired_count"],
+                "subnets": list(p["subnet_ids"]),
+                "sg": Ref("svc_sg"),
+                "public_ip": p["public_ip"],
+                "after": [Ref("task_logs", "arn")],
+            },
+        ),
+    ]
+    drivers = ["Fargate vCPU and memory hours", "CloudWatch Logs ingestion and storage"]
+    drivers += ["the NAT gateway or VPC endpoints that private subnets need to pull the image"]
+    drivers += ["public IPv4 address hours"] if p["public_ip"] else []
+    defaults = [
+        "tasks get a public IP" if p["public_ip"] else "no public IP on the tasks",
+        "task role holds only the listed actions" if acts else "task role has no permissions",
+        "execution role writes only this log group" + (" and pulls one repository" if repo else ""),
+        "ingress only from one security group" if ingress else "no inbound traffic",
+        "outbound HTTPS only",
+        "failed deploys roll back",
+    ]
+    defaults += ["read-only root filesystem"] if p["readonly_root"] else []
+    review = "add outbound rules for your backends; private subnets need a NAT gateway or endpoints; no load balancer"
+    if repo:
+        review += "; ecr:GetAuthorizationToken needs Resource * because AWS gives it no ARN"
+    return Plan(out, "paid", drivers, defaults, review)
+
+
+# ---------------------------------------------------------------- cloudtrail-baseline
+
+S3_BUCKET_ARN_RE = r"arn:aws:s3:::[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]"
+
+
+def _trail(name, p) -> Plan:
+    use_cmk = p["encryption"] == "cmk"
+    data = p["data_event_buckets"]
+    trail_arn = Join(("arn:aws:cloudtrail:", Pseudo("region"), ":", Pseudo(), ":trail/", name))
+    out = []
+    if use_cmk:
+        base = {"Effect": "Allow", "Principal": {"Service": "cloudtrail.amazonaws.com"}, "Resource": "*"}
+        here = {"StringEquals": {"aws:SourceArn": trail_arn}}
+        encrypt = {
+            **base,
+            "Sid": "TrailEncrypts",
+            "Action": ["kms:GenerateDataKey*"],
+            "Condition": {
+                **here,
+                "StringLike": {
+                    "kms:EncryptionContext:aws:cloudtrail:arn": Join(("arn:aws:cloudtrail:*:", Pseudo(), ":trail/*"))
+                },
+            },
+        }
+        describe = {**base, "Sid": "TrailDescribesKey", "Action": ["kms:DescribeKey"], "Condition": here}
+        out.append(cmk(f"{name} trail", (encrypt, describe)))
+    bucket_arn = Ref("logs_bucket", "arn")
+    allow = (
+        {
+            "Sid": "CloudTrailAclCheck",
+            "Effect": "Allow",
+            "Principal": {"Service": "cloudtrail.amazonaws.com"},
+            "Action": "s3:GetBucketAcl",
+            "Resource": bucket_arn,
+            "Condition": {"StringEquals": {"aws:SourceArn": trail_arn}},
+        },
+        {
+            "Sid": "CloudTrailWrite",
+            "Effect": "Allow",
+            "Principal": {"Service": "cloudtrail.amazonaws.com"},
+            "Action": "s3:PutObject",
+            "Resource": Join((bucket_arn, "/AWSLogs/", Pseudo(), "/*")),
+            "Condition": {"StringEquals": {"aws:SourceArn": trail_arn, "s3:x-amz-acl": "bucket-owner-full-control"}},
+        },
+    )
+    # the bucket keeps S3 managed keys: CloudTrail itself encrypts each log file with the trail key
+    out += private_bucket("logs_", f"{name}-trail", expire_days=0, allow=allow)
+    out.append(
+        Resource(
+            "trail",
+            "trail",
+            {
+                "name": name,
+                "bucket": Ref("logs_bucket"),
+                "multi_region": p["multi_region"],
+                "kms": Ref("key", "arn") if use_cmk else None,
+                "data_buckets": list(data) if data else [],
+                "after": [Ref("logs_policy", "id")],
+            },
+        )
+    )
+    drivers = ["S3 storage for the log files, which grow until you add a lifecycle rule"]
+    drivers += [CMK_COST] if use_cmk else []
+    flag = "low" if use_cmk else "free"
+    if data:
+        drivers.append("S3 data events, billed per 100,000 events recorded")
+        flag = "paid"
+    defaults = [
+        "log file validation on",
+        "log bucket private, TLS only, only this trail can write",
+        "all regions and global events" if p["multi_region"] else "this region only",
+        "management events only" if not data else f"data events for {len(data)} bucket(s)",
+        "encrypted with your KMS key" if use_cmk else "encrypted with S3 managed keys",
+    ]
+    review = "a second trail in the account is billed; add a lifecycle rule to expire old logs"
+    return Plan(out, flag, drivers, defaults, review)
 
 
 # ---------------------------------------------------------------- the table
@@ -591,6 +1026,70 @@ PATTERNS = {
                 P("create_provider", "bool", True),
             ),
             _oidc,
+        ),
+        Pattern(
+            "vpc-private-subnets",
+            "VPC with private subnets, no NAT by default, S3 and DynamoDB endpoints, flow logs",
+            (
+                P("cidr", "str", "10.0.0.0/16", regex=VPC_RE, hint="a range such as 10.0.0.0/16 (10.x.0.0/16 only)"),
+                P("azs", "int", 2, 2, 3),
+                P("nat_gateway", "bool", False),
+                P("flow_log_retention_days", "intenum", 14, choices=(7, 14, 30, 60, 90, 180, 365)),
+            ),
+            _vpc,
+        ),
+        Pattern(
+            "rds-postgres",
+            "encrypted private PostgreSQL instance with the password in Secrets Manager",
+            (
+                P("vpc_id", "str", required=True, regex=VPC_ID_RE, hint="a VPC ID such as vpc-0123abcd"),
+                P("subnet_ids", "list", required=True, lo=2, hi=6, regex=SUBNET_ID_RE, hint="a private subnet ID"),
+                P("client_sg", "str", required=True, regex=SG_ID_RE, hint="the security group ID allowed to connect"),
+                P("instance_class", "enum", "db.t4g.micro", choices=DB_CLASSES),
+                P("storage_gb", "int", 20, 20, 1000),
+                P("engine_version", "enum", "16", choices=("15", "16", "17")),
+                P("db_name", "str", "app", regex=DB_NAME_RE, hint="a database name"),
+                P("backup_retention_days", "int", 7, 1, 35),
+                P("multi_az", "bool", False),
+                P("encryption", "enum", "aws-managed", choices=("aws-managed", "cmk")),
+            ),
+            _rds,
+        ),
+        Pattern(
+            "ecs-fargate-service",
+            "private Fargate service with a log group and a least-privilege task role",
+            (
+                P("vpc_id", "str", required=True, regex=VPC_ID_RE, hint="a VPC ID such as vpc-0123abcd"),
+                P("subnet_ids", "list", required=True, lo=1, hi=6, regex=SUBNET_ID_RE, hint="a subnet ID"),
+                P("image", "str", required=True, regex=IMAGE_RE, hint="a container image such as repo/app:1.0"),
+                P("container_port", "int", 8080, 1, 65535),
+                P("size", "enum", "small", choices=("small", "medium", "large")),
+                P("desired_count", "int", 1, 1, 10),
+                P("public_ip", "bool", False),
+                P("readonly_root", "bool", True),
+                P("log_retention_days", "intenum", 14, choices=(7, 14, 30, 60, 90, 180, 365)),
+                P("allowed_source_sg", "str", None, regex=SG_ID_RE, hint="a security group ID allowed to connect"),
+                P(
+                    "ecr_repository_arn",
+                    "str",
+                    None,
+                    regex=ECR_ARN_RE,
+                    hint="the ECR repository ARN the image comes from",
+                ),
+                P("task_actions", "list", None, lo=1, hi=20, regex=ACTION_RE, hint="action such as s3:GetObject, no *"),
+                P("task_resources", "list", None, lo=1, hi=20, regex=ARN_RE, hint="ARN, not a bare *"),
+            ),
+            _ecs,
+        ),
+        Pattern(
+            "cloudtrail-baseline",
+            "CloudTrail with a private log bucket and log file validation",
+            (
+                P("multi_region", "bool", True),
+                P("encryption", "enum", "sse-s3", choices=("sse-s3", "cmk")),
+                P("data_event_buckets", "list", None, lo=1, hi=10, regex=S3_BUCKET_ARN_RE, hint="a bucket ARN"),
+            ),
+            _trail,
         ),
     )
 }

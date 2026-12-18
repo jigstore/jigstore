@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 
 from ..chart.render import SpecError
+from .cfn import camel_keys, logical_id, resource_entry
 from .model import Join, Pseudo, Ref, Resource
 
 CDK_MIN = "2.200.0"  # shortcut: no compiler run here; raise this when a newer construct is used
@@ -26,13 +27,17 @@ MODULES = {
     "authorizers": "aws-cdk-lib/aws-apigatewayv2-authorizers",
     "integrations": "aws-cdk-lib/aws-apigatewayv2-integrations",
     "budgets": "aws-cdk-lib/aws-budgets",
+    "cloudtrail": "aws-cdk-lib/aws-cloudtrail",
     "cloudfront": "aws-cdk-lib/aws-cloudfront",
     "origins": "aws-cdk-lib/aws-cloudfront-origins",
     "dynamodb": "aws-cdk-lib/aws-dynamodb",
+    "ec2": "aws-cdk-lib/aws-ec2",
+    "ecs": "aws-cdk-lib/aws-ecs",
     "iam": "aws-cdk-lib/aws-iam",
     "kms": "aws-cdk-lib/aws-kms",
     "lambda": "aws-cdk-lib/aws-lambda",
     "logs": "aws-cdk-lib/aws-logs",
+    "rds": "aws-cdk-lib/aws-rds",
     "route53": "aws-cdk-lib/aws-route53",
     "targets": "aws-cdk-lib/aws-route53-targets",
     "s3": "aws-cdk-lib/aws-s3",
@@ -49,7 +54,28 @@ REFS = {
     ("iam_role", "arn"): "roleArn",
     ("lambda", "arn"): "functionArn",
     ("oidc_provider", "arn"): "attrArn",
+    ("bucket", "id"): "bucketName",
+    ("log_group", "id"): "logGroupName",
+    ("security_group", "id"): "attrGroupId",
+    ("db_subnet_group", "name"): "ref",
+    ("db_param_group", "name"): "ref",
+    ("ecs_cluster", "id"): "ref",
+    ("task_def", "arn"): "ref",
 }
+# Kinds written as the CloudFormation resource (an L1 construct) with the same properties as cfn.py.
+L1 = {
+    "security_group": "ec2.CfnSecurityGroup",
+    "db_subnet_group": "rds.CfnDBSubnetGroup",
+    "db_param_group": "rds.CfnDBParameterGroup",
+    "db_instance": "rds.CfnDBInstance",
+    "ecs_cluster": "ecs.CfnCluster",
+    "task_def": "ecs.CfnTaskDefinition",
+    "ecs_service": "ecs.CfnService",
+    "trail": "cloudtrail.CfnTrail",
+}
+# Network kinds the one ec2.Vpc construct creates for us, so they write nothing of their own.
+VPC_PARTS = frozenset("subnet route_table rt_assoc igw eip nat route vpc_endpoint default_sg flow_log".split())
+SERVICES = ("cloudfront.amazonaws.com", "sns.amazonaws.com")
 ATTR_TYPE = {"S": "STRING", "N": "NUMBER", "B": "BINARY"}
 RETENTION = {
     7: "ONE_WEEK",
@@ -164,6 +190,24 @@ def statement(st: dict, cx: Cx) -> Raw:
     return Raw("new iam.PolicyStatement(" + ts(props, cx, 3) + ")")
 
 
+def policy_statement(st: dict, cx: Cx) -> Raw:
+    """An Allow statement with a service principal and conditions, for `addToResourcePolicy`."""
+    who = st["Principal"].get("Service")
+    if st["Effect"] != "Allow" or who is None:
+        raise SpecError("internal: CDK resource statements take Allow with a service principal only")
+    acts = st["Action"] if isinstance(st["Action"], list) else [st["Action"]]
+    rsrc = st["Resource"] if isinstance(st["Resource"], list) else [st["Resource"]]
+    props = {
+        "sid": st["Sid"],
+        "effect": Raw("iam.Effect.ALLOW"),
+        "principals": [Raw(f"new iam.ServicePrincipal({cx.expr(who)})")],
+        "actions": acts,
+        "resources": rsrc,
+        "conditions": st.get("Condition"),
+    }
+    return Raw("new iam.PolicyStatement(" + ts(props, cx, 1) + ")")
+
+
 def principal(st: dict, cx: Cx) -> Raw:
     who = st["Principal"]
     if "Service" in who:
@@ -191,7 +235,10 @@ def emit_one(r: Resource, cx: Cx) -> str:
             "pendingWindow": days(30),
             "removalPolicy": remove(False),
         }
-        return new(cx, r, "kms.Key", props)
+        text = new(cx, r, "kms.Key", props)
+        for st in p["statements"][1:]:
+            text += f"{camel(r.name)}.addToResourcePolicy({policy_statement(st, cx)});\n"
+        return text
     if k == "bucket":
         rule = {"id": "tidy-up", "enabled": True, "abortIncompleteMultipartUploadAfter": days(7)}
         if p["versioning"] and p["expire_days"]:
@@ -216,12 +263,15 @@ def emit_one(r: Resource, cx: Cx) -> str:
         return new(cx, r, "s3.Bucket", props)
     if k in ("bucket_policy", "queue_policy", "topic_policy"):
         extra = [st for st in p["statements"] if st["Effect"] == "Allow"]
-        known = all(
-            st.get("Principal", {}).get("Service") in ("cloudfront.amazonaws.com", "sns.amazonaws.com") for st in extra
-        )
-        if not known:
+        who = [st.get("Principal", {}).get("Service") for st in extra]
+        if not all(w in SERVICES + ("cloudtrail.amazonaws.com",) for w in who):
             raise SpecError("internal: CDK has no emitter for this policy statement")
-        return ""  # enforceSSL, S3BucketOrigin and SqsSubscription write these statements themselves
+        # enforceSSL, S3BucketOrigin and SqsSubscription write the CloudFront and SNS statements themselves
+        return "".join(
+            f"{cx.var(p['bucket'])}.addToResourcePolicy({policy_statement(st, cx)});\n"
+            for st in extra
+            if st["Principal"]["Service"] == "cloudtrail.amazonaws.com"
+        )
     if k == "queue":
         props = {
             "queueName": p["name"],
@@ -339,6 +389,7 @@ def emit_one(r: Resource, cx: Cx) -> str:
         props = {
             "logGroupName": p["name"],
             "retention": Raw("logs.RetentionDays." + RETENTION[p["days"]]),
+            "encryptionKey": Raw(cx.var(p["kms"])) if p.get("kms") is not None else None,
             "removalPolicy": remove(False),
         }
         return new(cx, r, "logs.LogGroup", props)
@@ -354,7 +405,9 @@ def emit_one(r: Resource, cx: Cx) -> str:
                     + ", ".join(statement(st, cx) for st in p["statements"])
                     + "] })"
                 )
-            },
+            }
+            if p["statements"]
+            else None,
         }
         return new(cx, r, "iam.Role", props)
     if k == "oidc_provider":
@@ -416,11 +469,63 @@ def emit_one(r: Resource, cx: Cx) -> str:
         }
         props = {"budget": budget, "notificationsWithSubscribers": alerts}
         return new(cx, r, "budgets.CfnBudget", props)
+    if k == "vpc":
+        return _vpc(r, cx)
+    if k in VPC_PARTS:
+        return ""
+    if k in L1:
+        return _l1(r, cx)
     raise SpecError(f"internal: no CDK emitter for {k}")
+
+
+def _vpc(r: Resource, cx: Cx) -> str:
+    """One ec2.Vpc: it makes the subnets, route tables, endpoints, flow logs and the default security group rules."""
+    p = r.props
+    kind = "PRIVATE_WITH_EGRESS" if p["nat"] else "PRIVATE_ISOLATED"
+    subnets = [{"name": "private", "subnetType": Raw(f"ec2.SubnetType.{kind}"), "cidrMask": 20}]
+    if p["nat"]:
+        public = {"name": "public", "subnetType": Raw("ec2.SubnetType.PUBLIC"), "cidrMask": 24}
+        subnets.insert(0, {**public, "mapPublicIpOnLaunch": False})
+    dest = f"ec2.FlowLogDestination.toCloudWatchLogs({cx.var(p['log_group'])}, {cx.var(p['role'])})"
+    props = {
+        "vpcName": p["name"],
+        "ipAddresses": Raw(f"ec2.IpAddresses.cidr({s(p['cidr'])})"),
+        "maxAzs": p["azs"],
+        "natGateways": 1 if p["nat"] else 0,
+        "subnetConfiguration": subnets,
+        "enableDnsSupport": True,
+        "enableDnsHostnames": True,
+        "restrictDefaultSecurityGroup": True,
+        "gatewayEndpoints": {
+            "S3": {"service": Raw("ec2.GatewayVpcEndpointAwsService.S3")},
+            "DynamoDB": {"service": Raw("ec2.GatewayVpcEndpointAwsService.DYNAMODB")},
+        },
+        "flowLogs": {"FlowLogs": {"destination": Raw(dest), "trafficType": Raw("ec2.FlowLogTrafficType.ALL")}},
+    }
+    return new(cx, r, "ec2.Vpc", props)
+
+
+def _l1(r: Resource, cx: Cx) -> str:
+    """The CloudFormation resource as an L1 construct: same properties as the CloudFormation output."""
+    entry = resource_entry(r)[""]
+    text = new(cx, r, L1[r.kind], camel_keys(entry["Properties"]))
+    var = camel(r.name)
+    if entry.get("DeletionPolicy") == "Snapshot":
+        text += f"{var}.applyRemovalPolicy(cdk.RemovalPolicy.SNAPSHOT);\n"
+    deps = entry.get("DependsOn") or []
+    for lid in [deps] if isinstance(deps, str) else deps:
+        target = next(x for x in cx.by_name.values() if logical_id(x.name) == lid)
+        if target.kind == "bucket_policy":  # the policy is a child of the bucket construct, not a variable
+            target = cx.by_name[target.props["bucket"].res]
+        text += f"{var}.node.addDependency({camel(target.name)});\n"
+    return text
 
 
 def emit_cdk(plan, name: str, header: str) -> str:
     by_name = {r.name: r for r in plan.resources}
+    clash = [n for n in by_name if camel(n) in MODULES]
+    if clash:  # a variable named like an import alias would shadow it
+        raise SpecError(f"internal: resource {clash[0]} has the name of a CDK import")
     cx = Cx(by_name)
     body = "".join(emit_one(r, cx) for r in plan.resources)
     used = ["cdk"] + sorted(a for a in MODULES if a != "cdk" and re.search(rf"(?<![\w'./:-]){a}\.[A-Za-z]", body))
