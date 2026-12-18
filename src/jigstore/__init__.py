@@ -1,7 +1,7 @@
 """Jigstore: deterministic tools ("jigs") for AI agents, so the model writes a short spec
 instead of generating the whole output token by token."""
 
-__version__ = "0.5.0"
+__version__ = "0.6.0b1"
 
 
 def __getattr__(name):
