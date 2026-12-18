@@ -55,8 +55,8 @@ def main(argv=None) -> int:
         p = sub.add_parser(j.name, help=j.summary.split(" -> ")[0])
         p.add_argument("spec", help="JSON string, @file.json, or - for stdin")
         exts = "/".join(f".{f}" for f in j.outputs)
-        if j.inline:
-            help_out = f"output {exts}; default prints {j.inline}"
+        if j.inline or j.file_first:
+            help_out = f"output {exts}; default prints {j.inline or j.default}"
             default = None
         else:
             help_out = f"output {exts} path, or - to print {j.default}"
@@ -98,7 +98,11 @@ def main(argv=None) -> int:
         try:
             spec = _read_spec(a.spec)
             if a.out in (None, "-"):
-                fmt = j.inline or j.default
+                note = j.listing(spec) if j.listing else None
+                if note:
+                    print(note)
+                    return 0
+                fmt = j.inline or (j.format_for(spec) if j.format_for else j.default)
                 sys.stdout.write(j.render(spec, fmt, os.getcwd()).rstrip("\n") + "\n")
             else:
                 print(j.save(spec, a.out, os.getcwd(), a.scale))

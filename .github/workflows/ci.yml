@@ -65,6 +65,30 @@ jobs:
       - run: pip install . zxing-cpp==3.2.0.post1 numpy==2.5.5
       - run: python -m unittest tests.test_qr -v
 
+  iac-validate:
+    # Runs the real validators on the blueprint golden files. The unit tests only check structure.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+      - run: pip install cfn-lint==1.64.0
+      - name: cfn-lint
+        run: cfn-lint tests/golden/blueprint/*.yaml
+      - name: terraform validate
+        run: |
+          for f in tests/golden/blueprint/*.tf; do
+            d="$RUNNER_TEMP/tf-$(basename "$f" .tf)"
+            mkdir -p "$d" && cp "$f" "$d/main.tf"
+            (cd "$d" && terraform init -backend=false -input=false > /dev/null && terraform validate -no-color) || exit 1
+          done
+
   test-macos:
     # Informational, not a required check: hosted macOS runners can queue for a long time.
     # Skipped while the repo is private, where macOS minutes are billed at 10x.

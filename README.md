@@ -34,6 +34,7 @@ Each tool is a jig in this catalog.
 | [`qr`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/qr/USAGE.md) | Text, a URL or Wi-Fi details to a scannable QR code, SVG or PNG |
 | [`timeline`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/timeline/USAGE.md) | Tasks with dates to a Gantt chart or roadmap, with groups, progress, milestones and a today marker |
 | [`diagram`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/diagram/USAGE.md) | Nodes and edges to a flowchart or architecture diagram with automatic layout, SVG, PNG or `.drawio` |
+| [`blueprint`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/blueprint/USAGE.md) | A pattern name and a few params to Terraform or CloudFormation with secure defaults: private bucket, static site, queue with a dead letter queue, DynamoDB table |
 
 ### Where it fits
 
@@ -48,6 +49,7 @@ time, with no browser and no install beyond `pip`.
 | `timeline` | A project plan image in a status email. A roadmap slide rebuilt from `plan.csv` every week |
 | `qr` | A Wi-Fi code for an office poster. A check-in code in an event invite. A link code printed in a PDF report |
 | `diagram` | A flowchart in a Slack reply. A pipeline diagram in an emailed report. An architecture diagram in a README that CI rebuilds. `.drawio` when a person wants to polish it in draw.io |
+| `blueprint` | A private bucket or queue as a `.tf` file in a pull request. The same pattern as a CloudFormation `.yaml` for a team that uses it. Both written by CI from one spec, with a cost note at the top |
 
 > **Hosted API: coming soon.** The package on this page is fully featured and free to use
 > locally. Free keys for the hosted version are coming soon. See [jigstore.dev](https://jigstore.dev).
@@ -217,6 +219,40 @@ finished image the agent can send or save, the same from the same spec, with no 
 `-o diagram.drawio` writes the same layout as a draw.io file, so a person can take it from
 there. Labels are written as plain text in that file, never as HTML.
 
+## Blueprint jig
+
+```sh
+jigstore blueprint '{}'                     # lists the patterns and their params
+jigstore blueprint '{"pattern":"sqs-with-dlq","name":"orders"}' -o orders.tf
+jigstore blueprint '{"pattern":"static-site","name":"docs","params":{"domain":"example.com","hosted_zone_id":"Z0123456789"}}' -o site.yaml
+```
+
+The agent names a pattern and a few params. The jig writes Terraform (`.tf`) or CloudFormation
+(`.yaml` or `.json`) for it. `"target"` is `aws-terraform` (the default) or `aws-cfn`; when it is
+missing, the file extension picks it. A CDK target is planned.
+
+| pattern | what it makes | cost |
+|---|---|---|
+| `private-bucket` | S3 bucket with public access blocked, TLS-only policy, encryption, versioning | free |
+| `static-site` | private bucket behind CloudFront, HTTPS certificate, DNS records, security headers | low |
+| `sqs-with-dlq` | encrypted queue, a dead letter queue and TLS-only policies | free |
+| `dynamodb-table` | on-demand table, encryption, point-in-time recovery, deletion protection | low |
+
+**Secure defaults, listed.** Each file starts with a header that says which defaults the pattern
+set: encryption on (SSE-S3, SQS-managed or an AWS-managed key), public access blocked, TLS-only
+policies, versioning on buckets, deletion protection on tables. `"encryption": "cmk"` adds a
+customer-managed KMS key with rotation and raises the cost flag to `low`. No policy uses `Action: *`
+or `Resource: *`; the only exception is a KMS key policy, where `*` means the key itself.
+
+**A starting point, not an audit.** The output is checked for structure by this package's tests, and
+by `terraform validate` and `cfn-lint` in CI. It has not been deployed. Read it before you apply it.
+The header says so, and also gives the spec hash and a cost flag (`free`, `low` or `paid`) with the
+cost drivers by name. There are no prices, because they change.
+
+Every value in the spec is checked: names are lowercase letters, digits and single hyphens, each
+param has its own rule, numbers have limits, and quotes, `${`, `%{`, backticks and new lines are
+refused. Over MCP the code goes to a file and the reply is the path plus three lines.
+
 ## QR jig
 
 ```sh
@@ -257,9 +293,9 @@ spec format (about 250 tokens each). Nothing is loaded into context until it's u
 The server exposes one `jig` tool for every jig, so its schema stays about 145 tokens
 per turn however many jigs exist. The full spec format of a jig is returned only when a
 call fails, so it costs nothing while the model gets specs right. Arguments: `jig`
-(`chart`, `table`, `qr`, `timeline` or `diagram`), `spec`, `out` (a file path whose extension picks the format), and
+(`chart`, `table`, `qr`, `timeline`, `diagram` or `blueprint`), `spec`, `out` (a file path whose extension picks the format), and
 `view: true` to also get a PNG back so the model can check the result. A table with no
-`out` comes back as Markdown text. When `JIGSTORE_OUT_DIR` is set, files are read and
+`out` comes back as Markdown text. Blueprint code always goes to a file, and `{}` as the spec lists its patterns. When `JIGSTORE_OUT_DIR` is set, files are read and
 written only inside it.
 
 The server has no dependencies and supports both the 2026-07-28 stateless MCP protocol

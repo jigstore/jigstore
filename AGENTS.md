@@ -37,6 +37,8 @@ Run all three before you finish. There is no build step.
 | `src/jigstore/qr/render.py` | the qr jig: `text`, `url` or `wifi` in, SVG out |
 | `src/jigstore/timeline/render.py` | the timeline jig: tasks with dates in, Gantt chart SVG out (uses `chart/dates.py` and `Canvas`) |
 | `src/jigstore/diagram/render.py` | the diagram jig: nodes and edges in, layered auto layout, SVG or `.drawio` out (`layout()` is pure and shared by both) |
+| `src/jigstore/blueprint/` | the blueprint jig. `render.py` checks the spec and writes the header; `patterns.py` has the patterns and the shared `private_bucket()` and `cmk()` helpers; `model.py` is the neutral resource model and the IAM wildcard rule; `terraform.py` and `cfn.py` are the emitters; `check.py` is the pure-Python structural checks the tests use |
+| `tests/golden/blueprint/` | one rendered file per pattern case and format. Refresh with `JIGSTORE_UPDATE_GOLDEN=1`, then read the diff |
 | `examples/diagrams.json` | diagram examples (flowchart, architecture, pipeline) |
 | `src/jigstore/registry.py` | the jig registry: a `Jig` record per jig (`BUILTIN`), plugins from the `jigstore.jigs` entry point, `jigs()`, `get()`. The CLI, MCP server and hosted service read it |
 | `src/jigstore/testing.py` | `check_jig()`, the contract test every jig passes (formats, determinism, fuzz, token budget, no network) |
@@ -44,7 +46,7 @@ Run all three before you finish. There is no build step.
 | `src/jigstore/mcp.py` | stdio MCP server with one `jig` tool built from the registry. `Toolset` lets the hosted service reuse it |
 | `src/jigstore/__init__.py` | `__version__`; `CATALOG` is derived from the registry for older code |
 | `examples/specs.json` | one spec per example; covers every chart type |
-| `tests/` | `test_chart` (examples, CLI), `test_features` (options, security), `test_table`, `test_mcp`, `test_fuzz` (charts and tables), `test_registry` (contract kit, plugins), `test_improvements` (0.3 chart and table options), `test_timeline`, `test_diagram` (layout never overlaps nodes or groups, `.drawio` is valid and plain text), `test_qr` (decodes with zxing-cpp when installed, as in the `qr-decode` CI job) |
+| `tests/` | `test_chart` (examples, CLI), `test_features` (options, security), `test_table`, `test_mcp`, `test_fuzz` (charts and tables), `test_registry` (contract kit, plugins), `test_improvements` (0.3 chart and table options), `test_timeline`, `test_diagram` (layout never overlaps nodes or groups, `.drawio` is valid and plain text), `test_blueprint` (security properties on the model, structural checks, golden files, injection fuzz), `test_qr` (decodes with zxing-cpp when installed, as in the `qr-decode` CI job) |
 
 ## Rules that tests enforce
 
@@ -64,6 +66,17 @@ Run all three before you finish. There is no build step.
 - **Unknown options are errors** with a "did you mean". A new option must be added to
   `OPTIONS` in `chart/render.py` (or `TABLE_OPTIONS` / `COLUMN_OPTIONS` for tables).
 - **Every chart type has an example** in `examples/specs.json` (`test_every_type_covered`).
+
+## Adding a blueprint pattern
+
+1. Write `def _mypattern(name, params) -> Plan` in `blueprint/patterns.py` from neutral resources
+   (`bucket`, `queue`, `table`, ...). Reuse `private_bucket()` and `cmk()`. Add a `Pattern(...)` with a
+   `P(...)` rule for every param: a regex or enum for text, bounds for numbers.
+2. A new resource kind needs an entry in both `terraform.py` and `cfn.py`, and in `check.py`.
+3. Add a case to `CASES` in `tests/test_blueprint.py`, refresh the golden files, and read them.
+4. No `Action: *`, no `Resource: *` (a KMS key policy is the one exception), and every bucket and queue needs
+   a TLS-only policy. `check_plan` enforces this on every render.
+5. Add the pattern name to `USAGE.md` (names only), the README table and `CHANGELOG.md`.
 
 ## Adding a chart type
 
