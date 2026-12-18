@@ -34,7 +34,7 @@ Each tool is a jig in this catalog.
 | [`qr`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/qr/USAGE.md) | Text, a URL or Wi-Fi details to a scannable QR code, SVG or PNG |
 | [`timeline`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/timeline/USAGE.md) | Tasks with dates to a Gantt chart or roadmap, with groups, progress, milestones and a today marker |
 | [`diagram`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/diagram/USAGE.md) | Nodes and edges to a flowchart or architecture diagram with automatic layout, SVG, PNG or `.drawio` |
-| [`blueprint`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/blueprint/USAGE.md) | A pattern name and a few params to Terraform, CloudFormation or CDK with secure defaults: private bucket, static site, queues, DynamoDB table, SNS fan-out, Lambda API, budget alarm, GitHub deploy role, VPC, PostgreSQL, Fargate service, CloudTrail. A bucket and queue list also writes Bicep or Terraform for Azure and Google Cloud |
+| [`blueprint`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/blueprint/USAGE.md) (beta) | A pattern name and a few params to Terraform, CloudFormation or CDK with secure defaults: private bucket, static site, queues, DynamoDB table, SNS fan-out, Lambda API, budget alarm, GitHub deploy role, VPC, PostgreSQL, Fargate service, CloudTrail. A bucket and queue list also writes Bicep or Terraform for Azure and Google Cloud |
 
 ### Where it fits
 
@@ -219,7 +219,9 @@ finished image the agent can send or save, the same from the same spec, with no 
 `-o diagram.drawio` writes the same layout as a draw.io file, so a person can take it from
 there. Labels are written as plain text in that file, never as HTML.
 
-## Blueprint jig
+## Blueprint jig (beta)
+
+Beta: the output is checked by tools that read the text (Terraform validate, CloudFormation lint, Bicep build). It has not been deployed or planned against a real account. Treat it as a starting point and review it before you deploy. It ships in the pre-release 0.6.0b1: `pip install --pre jigstore`, or `uvx --prerelease allow jigstore mcp` for the MCP server.
 
 ```sh
 jigstore blueprint '{}'                     # lists the patterns and their required params

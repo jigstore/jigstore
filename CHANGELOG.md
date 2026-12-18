@@ -6,7 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0b1] - 2026-12-18
+
+Pre-release. Install with `pip install --pre jigstore`. A plain `pip install jigstore` still gets 0.5.0.
+
 ### Added
+
+- **blueprint is in beta.** Its output is checked by reading the text only (Terraform validate, CloudFormation lint,
+  Bicep build, a Node syntax check). It has not been deployed, planned or compiled with `tsc` or `cdk synth`.
+  Treat it as a starting point and review it before you deploy.
 
 - blueprint resources mode: `{"resources":[{"kind":"bucket|queue","name":...}],"target":...}` writes a
   bucket and queue for AWS (same defaults as the patterns), Azure (`azure-bicep` `.bicep`,
@@ -192,7 +200,8 @@ First release on PyPI: `pip install jigstore`.
 - Chart builder: bar, hbar, line, area, scatter, pie, donut and histogram from a JSON spec
   to SVG or PNG, with a CLI and a Python API.
 
-[Unreleased]: https://github.com/jigstore/jigstore/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/jigstore/jigstore/compare/v0.6.0b1...HEAD
+[0.6.0b1]: https://github.com/jigstore/jigstore/compare/v0.5.0...v0.6.0b1
 [0.4.0]: https://github.com/jigstore/jigstore/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/jigstore/jigstore/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/jigstore/jigstore/compare/v0.2.0...v0.2.1
