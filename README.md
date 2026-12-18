@@ -223,9 +223,9 @@ there. Labels are written as plain text in that file, never as HTML.
 
 ## Blueprint jig (beta)
 
-Beta: the output is checked by tools that read the text (Terraform validate, CloudFormation lint, Bicep build). It has not been deployed or planned against a real account. Treat it as a starting point and review it before you deploy. It ships in the pre-release 0.6.0b1: `pip install --pre jigstore`, or `uvx --prerelease allow jigstore mcp` for the MCP server.
+Beta: blueprint writes Terraform, CloudFormation, CDK and Bicep with safe settings on, and every pattern shows a cost line. CI checks each output with Terraform validate, CloudFormation lint, Bicep build and a Node syntax check. The beta is for real-account testing. Run it on a pattern you use and tell us how it goes. The output is a starting point, so review it before you deploy. It ships in the pre-release 0.6.0b1: `pip install --pre jigstore`, or `uvx --prerelease allow jigstore mcp` for the MCP server.
 
-What CI checks today: `terraform validate`, `cfn-lint`, `az bicep build` and a Node syntax check on the output. Nothing has been deployed or compiled by us beyond that. If you run it, please tell us what you saw with the [beta feedback form](https://github.com/jigstore/jigstore/issues/new?template=beta_feedback.yml). To ask for a new pattern, use the [pattern request form](https://github.com/jigstore/jigstore/issues/new?template=pattern_request.yml).
+What CI checks on every output: `terraform validate`, `cfn-lint`, `az bicep build` and a Node syntax check. Real-account results are what the beta is for, so tell us what you saw with the [beta feedback form](https://github.com/jigstore/jigstore/issues/new?template=beta_feedback.yml). To ask for a new pattern, use the [pattern request form](https://github.com/jigstore/jigstore/issues/new?template=pattern_request.yml).
 
 ```sh
 jigstore blueprint '{}'                     # lists the patterns and their required params
@@ -320,8 +320,8 @@ policies, versioning on buckets, deletion protection on tables. `"encryption": "
 customer-managed KMS key with rotation and raises the cost flag to `low`. No policy uses `Action: *`
 or `Resource: *`; the only exception is a KMS key policy, where `*` means the key itself.
 
-**A starting point, not an audit.** The output is checked for structure by this package's tests, and
-by `terraform validate`, `cfn-lint` and (for Azure) `az bicep build` in CI. It has not been deployed. Read it before you apply it.
+**A starting point for your review.** This package's tests check the output for structure, and CI runs
+`terraform validate`, `cfn-lint` and (for Azure) `az bicep build` on it. Read it before you apply it.
 The header says so, and also gives the spec hash and a cost flag (`free`, `low` or `paid`) with the
 cost drivers by name. There are no prices, because they change.
 

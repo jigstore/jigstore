@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        The blueprint jig is in beta. It writes a starting point, and nothing it writes has been deployed by us. CI runs terraform validate, cfn-lint, az bicep build and a Node syntax check on the output. Thanks for trying it. Please do not paste secrets, account IDs or real resource names.
+        The blueprint jig is in beta. It writes Terraform, CloudFormation, CDK and Bicep with safe settings on and a cost line on every pattern. CI runs terraform validate, cfn-lint, az bicep build and a Node syntax check on every output. The beta is for real-account testing, so tell us how it went. Thanks for trying it. Please do not paste secrets, account IDs or real resource names.
   - type: input
     id: pattern
     attributes:
@@ -56,7 +56,7 @@ body:
       options:
         - "No"
         - "Yes"
-        - Not deployed
+        - Only read the output
     validations:
       required: true
   - type: input
