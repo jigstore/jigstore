@@ -216,9 +216,9 @@ BUILTIN: tuple[Jig, ...] = (
     ),
     Jig(
         name="blueprint",
-        summary="a pattern and a few params -> Terraform or CloudFormation: private bucket, static site, queue, table",
+        summary="a pattern and a few params -> Terraform, CloudFormation or CDK: bucket, site, queue, API, budget, ...",
         render=_blueprint_render,
-        formats=("tf", "yaml", "json"),
+        formats=("tf", "yaml", "json", "ts"),
         default="tf",
         example={"pattern": "sqs-with-dlq", "name": "orders"},
         package="jigstore.blueprint",

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from jigstore import __version__, registry
 from jigstore.blueprint import check
+from jigstore.blueprint.cdk import CDK_MIN
 from jigstore.blueprint.patterns import PATTERNS
 from jigstore.blueprint.render import build, normalize, render_blueprint
 from jigstore.chart.render import SpecError
@@ -19,6 +20,13 @@ from jigstore.testing import check_jig
 
 GOLDEN = Path(__file__).parent / "golden" / "blueprint"
 SITE = {"domain": "example.com", "hosted_zone_id": "Z0123456789"}
+OIDC = {
+    "repo": "jigstore/site",
+    "branch": "main",
+    "actions": ["s3:PutObject", "cloudfront:CreateInvalidation"],
+    "resources": ["arn:aws:s3:::my-site-bucket/*", "arn:aws:cloudfront::123456789012:distribution/E1ABCDEF"],
+}
+BUDGET = {"email": "me@example.com"}
 CASES = {
     "private-bucket": {"pattern": "private-bucket", "name": "assets"},
     "private-bucket-cmk": {"pattern": "private-bucket", "name": "assets", "params": {"encryption": "cmk"}},
@@ -32,8 +40,23 @@ CASES = {
         "params": {"range_key": "sk", "range_type": "N", "ttl_attribute": "expires"},
     },
     "dynamodb-table-cmk": {"pattern": "dynamodb-table", "name": "events", "params": {"encryption": "cmk"}},
+    "sns-sqs-fanout": {"pattern": "sns-sqs-fanout", "name": "events", "params": {"queues": 3}},
+    "sns-sqs-fanout-cmk": {"pattern": "sns-sqs-fanout", "name": "events", "params": {"queues": 1, "encryption": "cmk"}},
+    "lambda-http-api": {"pattern": "lambda-http-api", "name": "hello"},
+    "lambda-http-api-s3": {
+        "pattern": "lambda-http-api",
+        "name": "hello",
+        "params": {"runtime": "nodejs22.x", "auth": "none", "s3_bucket": "my-code-bucket", "s3_key": "hello/v1.zip"},
+    },
+    "budget-alarm": {"pattern": "budget-alarm", "name": "monthly-cap", "params": BUDGET},
+    "github-oidc-deploy-role": {"pattern": "github-oidc-deploy-role", "name": "site-deploy", "params": OIDC},
+    "github-oidc-deploy-role-existing-provider": {
+        "pattern": "github-oidc-deploy-role",
+        "name": "site-deploy",
+        "params": {**OIDC, "create_provider": False},
+    },
 }
-REQUIRED = {"static-site": SITE}
+REQUIRED = {"static-site": SITE, "budget-alarm": BUDGET, "github-oidc-deploy-role": OIDC}
 INJECTIONS = [
     'x"}\nresource "aws_iam_user" "evil" {',
     "a${b}",
@@ -60,18 +83,20 @@ def out(spec, fmt):
 
 
 def formats_for(spec):
-    return ("tf", "yaml", "json")
+    return ("tf", "yaml", "json", "ts")
 
 
 def check_all(test, spec):
-    """Render every format and run the structural checks. Returns the three texts."""
+    """Render every format and run the structural checks. Returns the four texts."""
     tf = out({**spec, "target": "aws-terraform"}, "tf")
     yaml = out({**spec, "target": "aws-cfn"}, "yaml")
     js = out({**spec, "target": "aws-cfn"}, "json")
+    ts = out({**spec, "target": "aws-cdk"}, "ts")
     check.check_hcl(tf)
+    check.check_cdk(ts)
     check.check_cfn(json.loads(js))
     test.assertEqual(check.parse_yaml(yaml), json.loads(js), "the YAML and the JSON must hold the same template")
-    return tf, yaml, js
+    return tf, yaml, js, ts
 
 
 class Contract(unittest.TestCase):
@@ -90,7 +115,7 @@ class Contract(unittest.TestCase):
         update = os.environ.get("JIGSTORE_UPDATE_GOLDEN")
         GOLDEN.mkdir(parents=True, exist_ok=True)
         for name, spec in CASES.items():
-            for fmt, target in (("tf", "aws-terraform"), ("yaml", "aws-cfn")):
+            for fmt, target in (("tf", "aws-terraform"), ("yaml", "aws-cfn"), ("ts", "aws-cdk")):
                 path = GOLDEN / f"{name}.{fmt}"
                 # the version is masked so a release bump does not break the golden files
                 text = out({**spec, "target": target}, fmt).replace(f"blueprint {__version__}", "blueprint VERSION")
@@ -106,6 +131,7 @@ class Contract(unittest.TestCase):
             for text in check_all(self, spec):
                 with self.subTest(name):
                     self.assertIn("Starting point. Review before you deploy.", text)
+                    self.assertRegex(text, r"(#|//) Starting point") if text.startswith(("#", "//")) else None
                     self.assertIn("jigstore blueprint", text)
                     self.assertRegex(text, r"spec hash [0-9a-f]{12}")
                     self.assertRegex(text, r"[Cc]ost\W+(free|low|paid)")
@@ -141,13 +167,22 @@ class SecurityProperties(unittest.TestCase):
         self.assertEqual(self.plan("static-site").cost, "low")
 
     def test_private_bucket_text_sets_the_properties(self):
-        tf, yaml, js = check_all(self, CASES["private-bucket"])
+        tf, yaml, js, ts = check_all(self, CASES["private-bucket"])
         for key in ("block_public_acls", "block_public_policy", "ignore_public_acls", "restrict_public_buckets"):
             self.assertRegex(tf, rf"{key}\s+= true")
         self.assertIn("BucketOwnerEnforced", tf)
         self.assertIn("AES256", tf)
         self.assertIn('"aws:SecureTransport" = "false"', tf)
         self.assertIn("prevent_destroy = true", tf)
+        for line in (
+            "blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL",
+            "enforceSSL: true",
+            "versioned: true",
+            "s3.BucketEncryption.S3_MANAGED",
+            "BUCKET_OWNER_ENFORCED",
+            "cdk.RemovalPolicy.RETAIN",
+        ):
+            self.assertIn(line, ts)
         t = json.loads(js)["Resources"]["Bucket"]
         self.assertEqual(t["DeletionPolicy"], "Retain")
 
@@ -162,7 +197,7 @@ class SecurityProperties(unittest.TestCase):
                             self.assertNotEqual(st["Resource"], "*")
                             self.assertNotIn("*", st["Resource"] if isinstance(st["Resource"], list) else [])
                             if st["Effect"] == "Allow":
-                                self.assertNotEqual(st["Principal"], "*")
+                                self.assertNotEqual(st.get("Principal"), "*")
                                 self.assertFalse(any(a.endswith(":*") for a in acts))
 
     def test_check_plan_rejects_a_wildcard_and_a_missing_policy(self):
@@ -199,7 +234,7 @@ class SecurityProperties(unittest.TestCase):
         self.assertEqual(build(normalize(spec, "tf")).cost, "free")
 
     def test_known_traps(self):
-        tf, _, js = check_all(self, CASES["static-site"])
+        tf, _, js, _ = check_all(self, CASES["static-site"])
         cfn = json.loads(js)["Resources"]
         self.assertIn("provider                  = aws.us_east_1", tf)  # the certificate must live in us-east-1
         self.assertIn("depends_on = [aws_s3_bucket_public_access_block.site_bucket]", tf)
@@ -222,6 +257,111 @@ class SecurityProperties(unittest.TestCase):
         self.assertEqual(len(cfn["Cert"]["Properties"]["DomainValidationOptions"]), 2)
 
 
+class NewPatterns(unittest.TestCase):
+    def test_cost_flags(self):
+        want = {
+            "sns-sqs-fanout": "free",
+            "sns-sqs-fanout-cmk": "low",
+            "lambda-http-api": "low",
+            "budget-alarm": "free",
+            "github-oidc-deploy-role": "free",
+        }
+        for name, flag in want.items():
+            plan = build(normalize(CASES[name], "tf"))
+            self.assertEqual(plan.cost, flag, name)
+            self.assertTrue(plan.drivers, name)
+
+    def test_fanout_has_a_dead_letter_queue_and_policy_per_queue(self):
+        for n in (1, 3, 10):
+            spec = {"pattern": "sns-sqs-fanout", "name": "ev", "params": {"queues": n}}
+            plan = build(normalize(spec, "tf"))
+            queues = [r for r in plan.resources if r.kind == "queue"]
+            self.assertEqual(len(queues), 2 * n)
+            self.assertEqual(len([r for r in plan.resources if r.kind == "subscription"]), n)
+            self.assertEqual(len([q for q in queues if q.props["dead_letter"] is not None]), n)
+            _, _, js, ts = check_all(self, spec)
+            self.assertEqual(ts.count("addSubscription"), n)
+            allow = json.loads(js)["Resources"]["Q1Policy"]["Properties"]["PolicyDocument"]["Statement"][0]
+            self.assertEqual(allow["Condition"]["ArnEquals"]["aws:SourceArn"], {"Ref": "Topic"})
+
+    def test_lambda_role_only_writes_its_own_logs(self):
+        tf, _, js, ts = check_all(self, CASES["lambda-http-api"])
+        role = json.loads(js)["Resources"]["Role"]["Properties"]
+        self.assertEqual(len(role["Policies"]), 1)
+        st = role["Policies"][0]["PolicyDocument"]["Statement"]
+        self.assertEqual(len(st), 1)
+        self.assertEqual(st[0]["Action"], ["logs:CreateLogStream", "logs:PutLogEvents"])
+        self.assertEqual(st[0]["Resource"]["Fn::Join"][1][-3:], [":log-group:/aws/lambda/", "hello", ":*"])
+        self.assertNotIn("AWSLambdaBasicExecutionRole", tf + js + ts)
+        self.assertEqual(json.loads(js)["Resources"]["ApiRoute"]["Properties"]["AuthorizationType"], "AWS_IAM")
+        self.assertIn("HttpIamAuthorizer", ts)
+        self.assertIn("zip", tf)  # the inline stub is zipped by Terraform
+        open_api = out({**CASES["lambda-http-api"], "params": {"auth": "none"}}, "ts")
+        self.assertIn("anyone on the internet", open_api)
+        self.assertNotIn("HttpIamAuthorizer", open_api)
+
+    def test_lambda_s3_code(self):
+        tf, _, js, ts = check_all(self, CASES["lambda-http-api-s3"])
+        self.assertNotIn("archive_file", tf)
+        self.assertEqual(json.loads(js)["Resources"]["Fn"]["Properties"]["Code"]["S3Key"], "hello/v1.zip")
+        self.assertIn("Code.fromBucket", ts)
+
+    def test_oidc_trust_is_pinned(self):
+        tf, _, js, ts = check_all(self, CASES["github-oidc-deploy-role"])
+        trust = json.loads(js)["Resources"]["Role"]["Properties"]["AssumeRolePolicyDocument"]["Statement"][0]
+        eq = trust["Condition"]["StringEquals"]
+        self.assertEqual(eq["token.actions.githubusercontent.com:sub"], "repo:jigstore/site:ref:refs/heads/main")
+        self.assertEqual(eq["token.actions.githubusercontent.com:aud"], "sts.amazonaws.com")
+        self.assertNotIn("StringLike", json.dumps(trust))
+        self.assertIn("repo:jigstore/site:ref:refs/heads/main", tf + ts)
+        perms = json.loads(js)["Resources"]["Role"]["Properties"]["Policies"][0]["PolicyDocument"]["Statement"][0]
+        self.assertEqual(perms["Action"], OIDC["actions"])
+        self.assertEqual(perms["Resource"], OIDC["resources"])
+        existing = json.loads(out({**CASES["github-oidc-deploy-role-existing-provider"], "target": "aws-cfn"}, "json"))
+        self.assertNotIn("Provider", existing["Resources"])
+
+    def test_budget_has_two_email_alerts(self):
+        _, _, js, ts = check_all(self, CASES["budget-alarm"])
+        notes = json.loads(js)["Resources"]["Budget"]["Properties"]["NotificationsWithSubscribers"]
+        self.assertEqual([n["Notification"]["NotificationType"] for n in notes], ["ACTUAL", "FORECASTED"])
+        self.assertIn("me@example.com", ts)
+
+
+class CdkOutput(unittest.TestCase):
+    def test_header_and_shape(self):
+        ts = out(CASES["private-bucket"], "ts")
+        self.assertTrue(ts.startswith("// Generated by jigstore blueprint"))
+        self.assertIn(f"aws-cdk-lib 2, version {CDK_MIN} or newer", ts)
+        self.assertIn("lib/assets-stack.ts", ts)
+        self.assertIn("export class AssetsStack extends cdk.Stack", ts)
+        self.assertNotIn("new cdk.App", ts)
+
+    def test_every_queue_and_topic_enforces_tls(self):
+        for name in ("sqs-with-dlq", "sns-sqs-fanout", "dynamodb-table"):
+            check.check_cdk(out({**CASES[name], "target": "aws-cdk"}, "ts"))
+
+    def test_cdk_checker_catches_mistakes(self):
+        good = out(CASES["private-bucket"], "ts")
+        for bad in (
+            good + "}",
+            good.replace("s3.BlockPublicAccess.BLOCK_ALL", "s3.BlockPublicAccess.BLOCK_ACLS"),
+            good.replace("enforceSSL: true", "enforceSSL: false"),
+            good.replace("import * as s3 from 'aws-cdk-lib/aws-s3';\n", ""),
+            good.replace("import { Construct } from 'constructs';\n", ""),
+            good.replace("bucketName: ", "bucketName: 'a"),
+        ):
+            with self.assertRaises(AssertionError):
+                check.check_cdk(bad)
+        role = out({**CASES["github-oidc-deploy-role"], "target": "aws-cdk"}, "ts")
+        for bad in (role.replace("'s3:PutObject'", "'*'", 1), role.replace("'arn:aws:s3:::my-site-bucket/*'", "'*'")):
+            with self.assertRaises(AssertionError):
+                check.check_cdk(bad)
+
+    def test_text_in_template_literals_keeps_its_indent(self):
+        ts = out(CASES["lambda-http-api"], "ts")
+        self.assertIn("\n\ndef handler(event, context):\n    return {", ts)
+
+
 class Inputs(unittest.TestCase):
     def test_name_rules(self):
         base = {"pattern": "sqs-with-dlq"}
@@ -235,6 +375,11 @@ class Inputs(unittest.TestCase):
         for pname, pat in PATTERNS.items():
             base = {"pattern": pname, "name": "ok", "params": dict(REQUIRED.get(pname, {}))}
             for payload in INJECTIONS + NAME_ONLY:
+                for sub in (p.name for p in pat.params if p.kind == "list" and payload in INJECTIONS):
+                    spec = json.loads(json.dumps(base))
+                    spec["params"][sub] = [payload]
+                    with self.subTest(pname, list=sub, payload=payload), self.assertRaises(SpecError):
+                        out(spec, "ts")
                 places = [("name", None)] + [("params", p.name) for p in pat.params if payload in INJECTIONS]
                 for top, sub in places:
                     spec = json.loads(json.dumps(base))
@@ -242,7 +387,7 @@ class Inputs(unittest.TestCase):
                         spec[top] = payload
                     else:
                         spec["params"][sub] = payload
-                    for fmt in ("tf", "yaml", "json"):
+                    for fmt in ("tf", "yaml", "json", "ts"):
                         with self.subTest(pname, top=top, sub=sub, payload=payload, fmt=fmt):
                             with self.assertRaises(SpecError):
                                 out(spec, fmt)
@@ -277,6 +422,13 @@ class Inputs(unittest.TestCase):
                         (10**30, False),
                     ]
                 }
+                if p.kind == "intenum":
+                    cases["intenum"] = [(c, True) for c in p.choices] + [
+                        (max(p.choices) + 1, False),
+                        (True, False),
+                        ("7", False),
+                        (None, False),
+                    ]
                 cases["bool"] = [(1, False), ("true", False), (None, False), (True, True), (False, True)]
                 cases["enum"] = [(c, True) for c in p.choices] + [
                     ("nope", False),
@@ -290,6 +442,7 @@ class Inputs(unittest.TestCase):
                     with self.subTest(pname, param=p.name, value=value):
                         if good:
                             check.check_hcl(out(spec, "tf"))
+                            check.check_cdk(out(spec, "ts"))
                         else:
                             with self.assertRaises(SpecError):
                                 out(spec, "tf")
@@ -306,9 +459,47 @@ class Inputs(unittest.TestCase):
             {"pattern": "dynamodb-table", "name": "ok", "params": {"hash_key": "1a"}},
             {"pattern": "dynamodb-table", "name": "ok", "params": {"range_key": "pk"}},
             {"pattern": "nope", "name": "ok"},
+            {"pattern": "budget-alarm", "name": "ok"},
+            {"pattern": "budget-alarm", "name": "ok", "params": {"email": "not-an-address"}},
+            {"pattern": "budget-alarm", "name": "ok", "params": {"email": "a@b.com\n"}},
+            {"pattern": "github-oidc-deploy-role", "name": "ok"},
+            {
+                "pattern": "github-oidc-deploy-role",
+                "name": "ok",
+                "params": {k: v for k, v in OIDC.items() if k != "repo"},
+            },
+            {
+                "pattern": "github-oidc-deploy-role",
+                "name": "ok",
+                "params": {k: v for k, v in OIDC.items() if k != "branch"},
+            },
+            {"pattern": "github-oidc-deploy-role", "name": "ok", "params": {**OIDC, "branch": "release/*"}},
+            {"pattern": "github-oidc-deploy-role", "name": "ok", "params": {**OIDC, "branch": "*"}},
+            {"pattern": "github-oidc-deploy-role", "name": "ok", "params": {**OIDC, "repo": "jigstore/*"}},
+            {"pattern": "github-oidc-deploy-role", "name": "ok", "params": {**OIDC, "repo": "jigstore"}},
+            {"pattern": "github-oidc-deploy-role", "name": "ok", "params": {**OIDC, "actions": []}},
+            {"pattern": "github-oidc-deploy-role", "name": "ok", "params": {**OIDC, "actions": ["*"]}},
+            {"pattern": "github-oidc-deploy-role", "name": "ok", "params": {**OIDC, "actions": ["s3:*"]}},
+            {"pattern": "github-oidc-deploy-role", "name": "ok", "params": {**OIDC, "actions": ["s3:Get*"]}},
+            {"pattern": "github-oidc-deploy-role", "name": "ok", "params": {**OIDC, "actions": "s3:PutObject"}},
+            {"pattern": "github-oidc-deploy-role", "name": "ok", "params": {**OIDC, "actions": ["s3:PutObject"] * 21}},
+            {"pattern": "github-oidc-deploy-role", "name": "ok", "params": {**OIDC, "resources": ["*"]}},
+            {"pattern": "github-oidc-deploy-role", "name": "ok", "params": {**OIDC, "resources": ["arn:aws:s3:::*"]}},
+            {
+                "pattern": "github-oidc-deploy-role",
+                "name": "ok",
+                "params": {**OIDC, "resources": ["arn:aws:iam::*:role/x"]},
+            },
+            {"pattern": "github-oidc-deploy-role", "name": "ok", "params": {**OIDC, "resources": []}},
+            {"pattern": "sns-sqs-fanout", "name": "ok", "params": {"queues": 11}},
+            {"pattern": "sns-sqs-fanout", "name": "ok", "params": {"queues": 0}},
+            {"pattern": "lambda-http-api", "name": "ok", "params": {"s3_bucket": "my-code-bucket"}},
+            {"pattern": "lambda-http-api", "name": "ok", "params": {"handler": "app.main"}},
+            {"pattern": "lambda-http-api", "name": "ok", "params": {"log_retention_days": 15}},
+            {"pattern": "lambda-http-api", "name": "ok", "params": {"log_retention_days": True}},
+            {"pattern": "lambda-http-api", "name": "ok", "params": {"log_retention_days": "14"}},
             {"name": "ok"},
             {"pattern": "private-bucket"},
-            {"pattern": "private-bucket", "name": "ok", "target": "aws-cdk"},
             {"pattern": "private-bucket", "name": "ok", "target": "gcp"},
             {"pattern": "private-bucket", "name": "ok", "bogus": 1},
             [],
@@ -325,8 +516,11 @@ class Inputs(unittest.TestCase):
         with self.assertRaisesRegex(SpecError, "aws-terraform writes .tf"):
             out({**spec, "target": "aws-terraform"}, "yaml")
         self.assertIn("AWSTemplateFormatVersion", out(spec, "yaml"))  # no target: the format picks it
-        with self.assertRaises(SpecError):
-            out(spec, "ts")
+        self.assertIn("export class OkStack extends cdk.Stack", out(spec, "ts"))  # no target: ts picks aws-cdk
+        with self.assertRaisesRegex(SpecError, "aws-cdk writes .ts"):
+            out({**spec, "target": "aws-cdk"}, "tf")
+        with self.assertRaisesRegex(SpecError, "aws-terraform writes .tf"):
+            out({**spec, "target": "aws-terraform"}, "ts")
 
     def test_largest_spec_is_quick(self):
         spec = {
@@ -343,7 +537,7 @@ class Discovery(unittest.TestCase):
     def test_empty_spec_lists_patterns_and_params(self):
         jig = registry.get("blueprint")
         text = jig.listing({})
-        self.assertLess(len(text), 1500)
+        self.assertLess(len(text), 2300)
         for name in PATTERNS:
             self.assertIn(name, text)
         self.assertIsNone(jig.listing({"pattern": "x"}))
@@ -359,6 +553,8 @@ class Discovery(unittest.TestCase):
     def test_usage_lists_names_only_and_is_small(self):
         usage = registry.get("blueprint").docs()
         self.assertLess(len(usage), 1200)
+        self.assertIn("aws-cdk", usage)
+        self.assertIn(CDK_MIN, usage)
         for name in PATTERNS:
             self.assertIn(name, usage)
         self.assertNotIn("hosted_zone_id", usage)
@@ -438,13 +634,14 @@ class Entrances(unittest.TestCase):
     def test_save_picks_the_format_from_the_extension(self):
         jig = registry.get("blueprint")
         with tempfile.TemporaryDirectory() as d:
-            for ext in ("tf", "yaml", "json"):
+            for ext in ("tf", "yaml", "json", "ts"):
                 path = jig.save(CASES["dynamodb-table"], os.path.join(d, f"t.{ext}"))
                 self.assertTrue(Path(path).read_text().strip())
             with self.assertRaises(SpecError):
-                jig.save(CASES["dynamodb-table"], os.path.join(d, "t.ts"))
+                jig.save(CASES["dynamodb-table"], os.path.join(d, "t.png"))
         self.assertTrue(jig.default_name(CASES["sqs-with-dlq"]).endswith(".tf"))
         self.assertTrue(jig.default_name({**CASES["sqs-with-dlq"], "target": "aws-cfn"}).endswith(".yaml"))
+        self.assertTrue(jig.default_name({**CASES["sqs-with-dlq"], "target": "aws-cdk"}).endswith(".ts"))
         self.assertTrue(jig.default_name(5).endswith(".tf"))
 
 

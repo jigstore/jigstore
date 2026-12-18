@@ -30,7 +30,7 @@ class Ref:
 
 @dataclass(frozen=True)
 class Pseudo:
-    """A value known only at deploy time. Only "account_id" exists."""
+    """A value known only at deploy time: "account_id" or "region"."""
 
     what: str = "account_id"
 
@@ -95,7 +95,7 @@ def _as_list(v):
 
 def check_statements(res: Resource) -> None:
     """The IAM wildcard rule from the blueprint contract (docs/decisions.md, 18 December 2026)."""
-    for st in res.props.get("statements", []):
+    for st in res.props.get("statements", []) + res.props.get("trust", []):
         where = f"{res.name} {st.get('Sid', '?')}"
         effect = st.get("Effect")
         for a in _as_list(st.get("Action")):
@@ -143,7 +143,12 @@ def check_plan(plan: Plan) -> None:
             if ref.res not in known:
                 raise SpecError(f"internal: {r.name} refers to missing resource {ref.res}")
         check_statements(r)
-    for kind, policy_kind, key in (("bucket", "bucket_policy", "bucket"), ("queue", "queue_policy", "queue")):
+    pairs = (
+        ("bucket", "bucket_policy", "bucket"),
+        ("queue", "queue_policy", "queue"),
+        ("topic", "topic_policy", "topic"),
+    )
+    for kind, policy_kind, key in pairs:
         covered = {r.props[key].res for r in plan.resources if r.kind == policy_kind and has_tls_deny(r)}
         for r in plan.resources:
             if r.kind == kind and r.name not in covered:
@@ -155,7 +160,10 @@ def check_plan(plan: Plan) -> None:
 
 @dataclass(frozen=True)
 class P:
-    """One pattern param. kind: bool, int, enum, str. A str param needs a full-match regex."""
+    """One pattern param. kind: bool, int, enum, intenum, str or list.
+
+    A str param needs a full-match regex. A list param is 1..n strings (`lo`..`hi`), each matching the regex.
+    """
 
     name: str
     kind: str
@@ -170,8 +178,10 @@ class P:
     def describe(self) -> str:
         if self.kind == "int":
             core = f"{self.lo}..{self.hi}"
-        elif self.kind == "enum":
-            core = "|".join(self.choices)
+        elif self.kind in ("enum", "intenum"):
+            core = "|".join(str(c) for c in self.choices)
+        elif self.kind == "list":
+            core = f"list of {self.lo}..{self.hi} {self.hint or 'text'}"
         elif self.kind == "bool":
             core = "bool"
         else:
@@ -192,6 +202,13 @@ class P:
         elif self.kind == "enum":
             if not isinstance(v, str) or v not in self.choices:
                 raise SpecError(f"{w} must be one of: {', '.join(self.choices)}")
+        elif self.kind == "intenum":
+            if isinstance(v, bool) or not isinstance(v, int) or v not in self.choices:
+                raise SpecError(f"{w} must be one of: {', '.join(str(c) for c in self.choices)}")
+        elif self.kind == "list":
+            ok = isinstance(v, list) and self.lo <= len(v) <= self.hi
+            if not ok or not all(isinstance(x, str) and re.fullmatch(self.regex, x) for x in v):
+                raise SpecError(f"{w} must be a list of {self.lo} to {self.hi} items, each {self.hint or 'plain text'}")
         elif not isinstance(v, str) or not re.fullmatch(self.regex, v):
             raise SpecError(f"{w} must be {self.hint or 'plain text'}")
         return v

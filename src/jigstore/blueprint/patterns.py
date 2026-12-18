@@ -261,6 +261,222 @@ def _static_site(name, p) -> Plan:
     return Plan(out, "low", drivers, defaults, review, us_east_1=True)
 
 
+# ---------------------------------------------------------------- sns-sqs-fanout
+
+
+def _fanout(name, p) -> Plan:
+    use_cmk = p["encryption"] == "cmk"
+    out = [cmk(f"{name} topic")] if use_cmk else []
+    out.append(Resource("topic", "topic", {"name": name, "kms": Ref("key", "arn") if use_cmk else "alias/aws/sns"}))
+    out.append(
+        Resource(
+            "topic_policy",
+            "topic_policy",
+            {"topic": Ref("topic"), "statements": [tls_deny("sns", Ref("topic", "arn"))]},
+        )
+    )
+    day = 86400
+    for i in range(1, p["queues"] + 1):
+        q, d = f"q{i}", f"q{i}_dlq"
+        for res, qname, retention, dead in (
+            (d, f"{name}-{q}-dlq", p["dlq_retention_days"], None),
+            (q, f"{name}-{q}", p["retention_days"], Ref(d, "arn")),
+        ):
+            out.append(
+                Resource(
+                    "queue",
+                    res,
+                    {
+                        "name": qname,
+                        "retention": retention * day,
+                        "visibility": p["visibility_timeout"],
+                        "kms": None,
+                        "dead_letter": dead,
+                        "max_receive": p["max_receive"] if dead else 0,
+                    },
+                )
+            )
+        allow = {
+            "Sid": "OnlyThisTopic",
+            "Effect": "Allow",
+            "Principal": {"Service": "sns.amazonaws.com"},
+            "Action": "sqs:SendMessage",
+            "Resource": Ref(q, "arn"),
+            "Condition": {"ArnEquals": {"aws:SourceArn": Ref("topic", "arn")}},
+        }
+        out.append(
+            Resource("queue_policy", f"{d}_policy", {"queue": Ref(d), "statements": [tls_deny("sqs", Ref(d, "arn"))]})
+        )
+        out.append(
+            Resource(
+                "queue_policy", f"{q}_policy", {"queue": Ref(q), "statements": [allow, tls_deny("sqs", Ref(q, "arn"))]}
+            )
+        )
+        out.append(Resource("subscription", f"sub{i}", {"topic": Ref("topic", "arn"), "queue": Ref(q, "arn")}))
+    flag, drivers = _encryption_cost(use_cmk, ["SNS publishes and deliveries", "SQS requests"])
+    defaults = ["topic and queues encrypted", "TLS only", "only this topic can send to the queues"]
+    defaults += ["every queue has a dead letter queue"]
+    review = "queues use SQS-managed keys; check who may publish to the topic (the policy only blocks plain HTTP)"
+    return Plan(out, flag or "free", drivers, defaults, review)
+
+
+# ---------------------------------------------------------------- lambda-http-api
+
+STUBS = {
+    "python3.13": (
+        "index.py",
+        "import json\n\n\n"
+        "def handler(event, context):\n"
+        "    return {\n"
+        '        "statusCode": 200,\n'
+        '        "headers": {"content-type": "application/json"},\n'
+        '        "body": json.dumps({"message": "ok"}),\n'
+        "    }\n",
+    ),
+    "nodejs22.x": (
+        "index.js",
+        "exports.handler = async () => ({\n"
+        "  statusCode: 200,\n"
+        '  headers: { "content-type": "application/json" },\n'
+        '  body: JSON.stringify({ message: "ok" }),\n'
+        "});\n",
+    ),
+}
+ACCESS_LOG = (
+    '{"requestId":"$context.requestId","ip":"$context.identity.sourceIp","requestTime":"$context.requestTime",'
+    '"routeKey":"$context.routeKey","status":"$context.status","responseLength":"$context.responseLength",'
+    '"integrationError":"$context.integrationErrorMessage"}'
+)
+BUCKET_RE = r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]"
+KEY_RE = r"[A-Za-z0-9_./-]{1,200}"
+HANDLER_RE = r"[A-Za-z0-9_./-]{1,100}"
+
+
+def _http_api(name, p) -> Plan:
+    s3b, s3k = p["s3_bucket"], p["s3_key"]
+    if (s3b is None) != (s3k is None):
+        raise SpecError('params "s3_bucket" and "s3_key" go together: give both or neither')
+    if s3b is None and p["handler"] != "index.handler":
+        raise SpecError('param "handler" needs "s3_bucket" and "s3_key"; the inline stub uses index.handler')
+    days = p["log_retention_days"]
+    logs = Join(("arn:aws:logs:", Pseudo("region"), ":", Pseudo(), ":log-group:/aws/lambda/", name, ":*"))
+    trust = {
+        "Effect": "Allow",
+        "Principal": {"Service": "lambda.amazonaws.com"},
+        "Action": "sts:AssumeRole",
+    }
+    perms = {
+        "Sid": "WriteOwnLogs",
+        "Effect": "Allow",
+        "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+        "Resource": logs,
+    }
+    code = {"bucket": s3b, "key": s3k} if s3b else {"stub": STUBS[p["runtime"]]}
+    out = [
+        Resource("log_group", "fn_logs", {"name": f"/aws/lambda/{name}", "days": days}),
+        Resource("log_group", "api_logs", {"name": f"/aws/apigateway/{name}", "days": days}),
+        Resource(
+            "iam_role",
+            "role",
+            {"name": f"{name}-fn", "trust": [trust], "policy_name": "write-own-logs", "statements": [perms]},
+        ),
+        Resource(
+            "lambda",
+            "fn",
+            {
+                "name": name,
+                "role": Ref("role", "arn"),
+                "runtime": p["runtime"],
+                "handler": p["handler"],
+                "memory": p["memory_mb"],
+                "timeout": p["timeout_seconds"],
+                "code": code,
+                "log_group": "fn_logs",
+            },
+        ),
+        Resource(
+            "http_api",
+            "api",
+            {
+                "name": name,
+                "lambda": Ref("fn", "arn"),
+                "auth": "AWS_IAM" if p["auth"] == "iam" else "NONE",
+                "rate": p["rate_limit"],
+                "burst": p["rate_limit"] * 2,
+                "access_log": Ref("api_logs", "arn"),
+                "access_format": ACCESS_LOG,
+            },
+        ),
+    ]
+    drivers = ["API Gateway requests", "Lambda invocations and run time", "CloudWatch Logs ingestion and storage"]
+    defaults = [
+        "function role can only write its own log streams",
+        "API requests need IAM signatures" if p["auth"] == "iam" else "no authorizer (open to the internet)",
+        f"throttled at {p['rate_limit']} requests a second",
+        "access logs on",
+    ]
+    review = "the API is public unless auth is iam; check the code source and the log retention"
+    if p["auth"] == "none":
+        review = "auth is none: anyone on the internet can call this API; add an authorizer before real use"
+    return Plan(out, "low", drivers, defaults, review)
+
+
+# ---------------------------------------------------------------- budget-alarm
+
+EMAIL_RE = r"[A-Za-z0-9._+-]{1,64}@(?=.{4,190}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,24}"
+
+
+def _budget(name, p) -> Plan:
+    res = Resource("budget", "budget", {"name": name, "limit": p["monthly_limit_usd"], "email": p["email"]})
+    drivers = ["none: AWS Budgets is free when it has no actions"]
+    defaults = ["email at 80 percent of spend", "email at 100 percent of forecast spend"]
+    return Plan(
+        [res],
+        "free",
+        drivers,
+        defaults,
+        "confirm the address is read by a person; a budget alerts and never stops spending",
+    )
+
+
+# ---------------------------------------------------------------- github-oidc-deploy-role
+
+GITHUB_HOST = "token.actions.githubusercontent.com"
+GITHUB_THUMBPRINT = "6938fd4d98bab03faadb97b34396831e3780aea1"
+REPO_RE = r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}"
+BRANCH_RE = r"(?!.*\.\.)(?!.*//)(?!.*[/.]$)[A-Za-z0-9_.][A-Za-z0-9_./-]{0,99}"
+ACTION_RE = r"[a-z0-9-]{2,30}:[A-Za-z0-9]{2,64}"
+ARN_RE = r"arn:aws:[a-z0-9-]{2,30}:[a-z0-9-]{0,20}:[0-9]{0,12}:[A-Za-z0-9_.@+=,/:-][A-Za-z0-9_.@+=,/:*-]{0,200}"
+
+
+def _oidc(name, p) -> Plan:
+    out = []
+    if p["create_provider"]:
+        out.append(Resource("oidc_provider", "provider", {"host": GITHUB_HOST, "thumbprint": GITHUB_THUMBPRINT}))
+        federated = Ref("provider", "arn")
+    else:
+        federated = Join(("arn:aws:iam::", Pseudo(), ":oidc-provider/", GITHUB_HOST))
+    sub = f"repo:{p['repo']}:ref:refs/heads/{p['branch']}"
+    trust = {
+        "Effect": "Allow",
+        "Principal": {"Federated": federated},
+        "Action": "sts:AssumeRoleWithWebIdentity",
+        "Condition": {"StringEquals": {f"{GITHUB_HOST}:aud": "sts.amazonaws.com", f"{GITHUB_HOST}:sub": sub}},
+    }
+    perms = {"Sid": "Deploy", "Effect": "Allow", "Action": list(p["actions"]), "Resource": list(p["resources"])}
+    out.append(
+        Resource("iam_role", "role", {"name": name, "trust": [trust], "policy_name": "deploy", "statements": [perms]})
+    )
+    defaults = [
+        "only one repository and branch can assume the role",
+        "audience sts.amazonaws.com",
+        "only the listed actions on the listed resources",
+        "one hour sessions",
+    ]
+    review = f"check the {len(p['actions'])} actions and {len(p['resources'])} resources; trust is {sub}"
+    return Plan(out, "free", ["none: IAM roles and the OIDC provider have no charge"], defaults, review)
+
+
 # ---------------------------------------------------------------- the table
 
 ENC_S3 = P("encryption", "enum", "sse-s3", choices=("sse-s3", "cmk"))
@@ -317,6 +533,64 @@ PATTERNS = {
                 P("encryption", "enum", "aws-managed", choices=("aws-managed", "cmk")),
             ),
             _table,
+        ),
+        Pattern(
+            "sns-sqs-fanout",
+            "SNS topic that fans out to encrypted SQS queues, each with a dead letter queue",
+            (
+                P("queues", "int", 2, 1, 10),
+                P("max_receive", "int", 5, 1, 1000),
+                P("retention_days", "int", 4, 1, 14),
+                P("dlq_retention_days", "int", 14, 1, 14),
+                P("visibility_timeout", "int", 30, 0, 43200),
+                P("encryption", "enum", "aws-managed", choices=("aws-managed", "cmk")),
+            ),
+            _fanout,
+        ),
+        Pattern(
+            "lambda-http-api",
+            "HTTP API in front of one Lambda function with a log-only role",
+            (
+                P("runtime", "enum", "python3.13", choices=("python3.13", "nodejs22.x")),
+                P("memory_mb", "int", 128, 128, 1024),
+                P("timeout_seconds", "int", 10, 1, 30),
+                P("auth", "enum", "iam", choices=("iam", "none")),
+                P("rate_limit", "int", 50, 1, 10000),
+                P("log_retention_days", "intenum", 14, choices=(7, 14, 30, 60, 90, 180, 365)),
+                P("s3_bucket", "str", None, regex=BUCKET_RE, hint="the S3 bucket holding the code zip"),
+                P("s3_key", "str", None, regex=KEY_RE, hint="the S3 key of the code zip"),
+                P("handler", "str", "index.handler", regex=HANDLER_RE, hint="a handler such as index.handler"),
+            ),
+            _http_api,
+        ),
+        Pattern(
+            "budget-alarm",
+            "monthly cost budget that emails you",
+            (
+                P("email", "str", required=True, regex=EMAIL_RE, hint="an email address"),
+                P("monthly_limit_usd", "int", 20, 1, 100000),
+            ),
+            _budget,
+        ),
+        Pattern(
+            "github-oidc-deploy-role",
+            "IAM role that one GitHub repository and branch can assume, with a listed set of actions",
+            (
+                P("repo", "str", required=True, regex=REPO_RE, hint="owner/repo"),
+                P("branch", "str", required=True, regex=BRANCH_RE, hint="a branch name, no wildcards"),
+                P(
+                    "actions",
+                    "list",
+                    required=True,
+                    lo=1,
+                    hi=20,
+                    regex=ACTION_RE,
+                    hint="action such as s3:PutObject, no *",
+                ),
+                P("resources", "list", required=True, lo=1, hi=20, regex=ARN_RE, hint="ARN, not a bare *"),
+                P("create_provider", "bool", True),
+            ),
+            _oidc,
         ),
     )
 }

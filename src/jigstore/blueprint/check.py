@@ -17,7 +17,10 @@ import re
 CFN_TYPES = frozenset(
     """AWS::KMS::Key AWS::S3::Bucket AWS::S3::BucketPolicy AWS::SQS::Queue AWS::SQS::QueuePolicy
     AWS::DynamoDB::Table AWS::CloudFront::OriginAccessControl AWS::CloudFront::Function
-    AWS::CertificateManager::Certificate AWS::CloudFront::Distribution AWS::Route53::RecordSet""".split()
+    AWS::CertificateManager::Certificate AWS::CloudFront::Distribution AWS::Route53::RecordSet
+    AWS::SNS::Topic AWS::SNS::TopicPolicy AWS::SNS::Subscription AWS::Logs::LogGroup AWS::IAM::Role
+    AWS::IAM::OIDCProvider AWS::Lambda::Function AWS::Lambda::Permission AWS::ApiGatewayV2::Api
+    AWS::ApiGatewayV2::Integration AWS::ApiGatewayV2::Route AWS::ApiGatewayV2::Stage AWS::Budgets::Budget""".split()
 )
 PSEUDO = {"AWS::AccountId", "AWS::Region", "AWS::StackName"}
 
@@ -118,8 +121,10 @@ def _intrinsics(v, found):
 
 
 def _statements(props):
-    doc = props.get("PolicyDocument") or props.get("KeyPolicy") or {}
-    return doc.get("Statement", [])
+    docs = [props.get("PolicyDocument") or props.get("KeyPolicy") or {}]
+    docs += [props["AssumeRolePolicyDocument"]] if "AssumeRolePolicyDocument" in props else []
+    docs += [x["PolicyDocument"] for x in props.get("Policies", [])]
+    return [st for d in docs for st in d.get("Statement", [])]
 
 
 def check_cfn(t: dict) -> None:
@@ -137,14 +142,15 @@ def check_cfn(t: dict) -> None:
         p = r["Properties"]
         for st in _statements(p):
             acts = st["Action"] if isinstance(st["Action"], list) else [st["Action"]]
-            rsrc = st["Resource"] if isinstance(st["Resource"], list) else [st["Resource"]]
+            rsrc = st.get("Resource", [])
+            rsrc = rsrc if isinstance(rsrc, list) else [rsrc]
             _need("*" not in acts, f"{lid}: Action *")
             if r["Type"] != "AWS::KMS::Key":
                 _need("*" not in rsrc, f"{lid}: Resource *")
-                _need(st["Principal"] != "*" or st["Effect"] == "Deny", f"{lid}: Allow for everyone")
+                _need(st.get("Principal") != "*" or st["Effect"] == "Deny", f"{lid}: Allow for everyone")
                 _need(all(not a.endswith(":*") for a in acts) or st["Effect"] == "Deny", f"{lid}: service wildcard")
             if st["Effect"] == "Deny" and st.get("Condition") == {"Bool": {"aws:SecureTransport": "false"}}:
-                for key in ("Bucket", "Queues"):
+                for key in ("Bucket", "Queues", "Topics"):
                     for ref in [p[key]] if key in p and not isinstance(p[key], list) else p.get(key, []):
                         tls_for.add(ref["Ref"])
         if r["Type"] == "AWS::S3::Bucket":
@@ -153,10 +159,20 @@ def check_cfn(t: dict) -> None:
             _need("BucketEncryption" in p, f"{lid}: no encryption")
         if r["Type"] == "AWS::SQS::Queue":
             _need(p.get("SqsManagedSseEnabled") or "KmsMasterKeyId" in p, f"{lid}: no encryption")
+        if r["Type"] == "AWS::SNS::Topic":
+            _need(p.get("KmsMasterKeyId"), f"{lid}: no encryption")
+        if r["Type"] == "AWS::Lambda::Function":
+            _need(r.get("DependsOn"), f"{lid}: no log group dependency")
+        if r["Type"] == "AWS::IAM::Role":
+            for st in _statements(p):
+                if st["Effect"] == "Allow" and "Federated" in st.get("Principal", {}):
+                    cond = st["Condition"]["StringEquals"]
+                    sub = [v for k, v in cond.items() if k.endswith(":sub")]
+                    _need(len(sub) == 1 and isinstance(sub[0], str) and "*" not in sub[0], f"{lid}: trust not pinned")
         if r["Type"] == "AWS::DynamoDB::Table":
             _need(p["SSESpecification"]["SSEEnabled"] is True, f"{lid}: no encryption")
     for lid, r in res.items():
-        if r["Type"] in ("AWS::S3::Bucket", "AWS::SQS::Queue"):
+        if r["Type"] in ("AWS::S3::Bucket", "AWS::SQS::Queue", "AWS::SNS::Topic"):
             _need(lid in tls_for, f"{lid}: no TLS-only policy")
 
 
@@ -237,3 +253,77 @@ def _block(code: str, rtype: str, name: str) -> str:
 def _enclosing_type(code: str, pos: int) -> str:
     starts = [m for m in re.finditer(r'^resource "(\w+)"', code[:pos], re.M)]
     return starts[-1].group(1) if starts else ""
+
+
+# ---------------------------------------------------------------- CDK (TypeScript)
+
+_IMPORT = re.compile(r"^import \* as (\w+) from '([^']+)';$", re.M)
+
+
+def _ts_code(text: str) -> str:
+    """The text with comment lines dropped and string contents blanked, so brackets can be counted."""
+    return "\n".join(ln for ln in text.split("\n") if not ln.lstrip().startswith("//"))
+
+
+def check_cdk(text: str) -> None:
+    code = _ts_code(text)
+    stack, mode, i = [], [], 0  # mode: stack of "'" or "`" while inside a string
+    pairs = {")": "(", "]": "[", "}": "{"}
+    while i < len(code):
+        c = code[i]
+        if mode and mode[-1] in "'`":
+            q = mode[-1]
+            if c == "\\":
+                i += 1
+            elif c == q:
+                mode.pop()
+            elif q == "`" and code.startswith("${", i):
+                stack.append("${")
+                mode.append("code")
+                i += 1
+            elif c == "\n" and q == "'":
+                raise AssertionError("string runs past the end of the line")
+        elif c in "'`":
+            mode.append(c)
+        elif c in "([{":
+            stack.append(c)
+        elif c in ")]}":
+            top = stack.pop() if stack else None
+            if c == "}" and top == "${":
+                mode.pop()
+            else:
+                _need(top == pairs[c], f"unbalanced {c}")
+        i += 1
+    _need(not mode and not stack, "unclosed string or bracket")
+    imports = dict(_IMPORT.findall(code))
+    _need("cdk" in imports and "import { Construct } from 'constructs';" in code, "missing cdk or constructs import")
+    for alias in set(re.findall(r"(?<![\w'./:-])([a-z][a-z0-9]*)\.[A-Za-z]", re.sub(r"'[^'\n]*'", "''", code))):
+        if alias in ("cdk", "this", "props", "zone") or alias not in _CDK_ALIASES:
+            continue
+        _need(alias in imports, f"{alias} is used but not imported")
+    for m in re.finditer(r"new s3\.Bucket\(", code):
+        body = _call(code, m.end())
+        _need("blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL" in body, "a Bucket lacks BLOCK_ALL")
+        _need("enforceSSL: true" in body, "a Bucket lacks enforceSSL")
+        _need("encryption:" in body, "a Bucket lacks encryption")
+    for m in re.finditer(r"new (?:sqs\.Queue|sns\.Topic)\(", code):
+        _need("enforceSSL: true" in _call(code, m.end()), "a Queue or Topic lacks enforceSSL")
+    for m in re.finditer(r"\b(actions|resources)\s*:\s*\[([^\]]*)\]", code):
+        _need(not re.search(r"'\*'", m.group(2)), f"wildcard in {m.group(1)}")
+        if m.group(1) == "actions":
+            _need(not re.search(r":\*'", m.group(2)), "service wildcard in actions")
+
+
+_CDK_ALIASES = frozenset(
+    "acm apigwv2 authorizers integrations budgets cloudfront origins dynamodb iam kms lambda logs".split()
+    + "route53 targets s3 sns subs sqs".split()
+)
+
+
+def _call(code: str, start: int) -> str:
+    """The text of a call from just after its `(` up to the matching `)`."""
+    depth, i = 1, start
+    while i < len(code) and depth:
+        depth += {"(": 1, ")": -1}.get(code[i], 0)
+        i += 1
+    return code[start : i - 1]

@@ -19,6 +19,6 @@ Use these CLI tools instead of generating the output yourself. They are cheaper 
 - QR codes: `jigstore qr '{"url":"https://..."}' -o qr.png` (or `"text"`, or `"wifi":{"ssid":..,"password":..}`).
 - Flowcharts and architecture diagrams: `jigstore diagram '{"edges":["A -> B -> C",["B","D","no"]]}' -o flow.png`
   (layout is automatic; `-o flow.drawio` for an editable draw.io file).
-- Terraform or CloudFormation: `jigstore blueprint '{"pattern":"sqs-with-dlq","name":"orders"}' -o a.tf`
+- Terraform, CloudFormation or CDK: `jigstore blueprint '{"pattern":"sqs-with-dlq","name":"orders"}' -o a.tf`
   (`.yaml` for CloudFormation; `'{}'` lists patterns; review before deploying).
 - On `error:` read the message, fix the spec, retry once.

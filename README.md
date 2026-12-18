@@ -34,7 +34,7 @@ Each tool is a jig in this catalog.
 | [`qr`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/qr/USAGE.md) | Text, a URL or Wi-Fi details to a scannable QR code, SVG or PNG |
 | [`timeline`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/timeline/USAGE.md) | Tasks with dates to a Gantt chart or roadmap, with groups, progress, milestones and a today marker |
 | [`diagram`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/diagram/USAGE.md) | Nodes and edges to a flowchart or architecture diagram with automatic layout, SVG, PNG or `.drawio` |
-| [`blueprint`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/blueprint/USAGE.md) | A pattern name and a few params to Terraform or CloudFormation with secure defaults: private bucket, static site, queue with a dead letter queue, DynamoDB table |
+| [`blueprint`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/blueprint/USAGE.md) | A pattern name and a few params to Terraform, CloudFormation or CDK with secure defaults: private bucket, static site, queues, DynamoDB table, SNS fan-out, Lambda API, budget alarm, GitHub deploy role |
 
 ### Where it fits
 
@@ -49,7 +49,7 @@ time, with no browser and no install beyond `pip`.
 | `timeline` | A project plan image in a status email. A roadmap slide rebuilt from `plan.csv` every week |
 | `qr` | A Wi-Fi code for an office poster. A check-in code in an event invite. A link code printed in a PDF report |
 | `diagram` | A flowchart in a Slack reply. A pipeline diagram in an emailed report. An architecture diagram in a README that CI rebuilds. `.drawio` when a person wants to polish it in draw.io |
-| `blueprint` | A private bucket or queue as a `.tf` file in a pull request. The same pattern as a CloudFormation `.yaml` for a team that uses it. Both written by CI from one spec, with a cost note at the top |
+| `blueprint` | A private bucket or queue as a `.tf` file in a pull request. The same pattern as a CloudFormation `.yaml` or a CDK `.ts` for a team that uses those. All written by CI from one spec, with a cost note at the top |
 
 > **Hosted API: coming soon.** The package on this page is fully featured and free to use
 > locally. Free keys for the hosted version are coming soon. See [jigstore.dev](https://jigstore.dev).
@@ -227,9 +227,12 @@ jigstore blueprint '{"pattern":"sqs-with-dlq","name":"orders"}' -o orders.tf
 jigstore blueprint '{"pattern":"static-site","name":"docs","params":{"domain":"example.com","hosted_zone_id":"Z0123456789"}}' -o site.yaml
 ```
 
-The agent names a pattern and a few params. The jig writes Terraform (`.tf`) or CloudFormation
-(`.yaml` or `.json`) for it. `"target"` is `aws-terraform` (the default) or `aws-cfn`; when it is
-missing, the file extension picks it. A CDK target is planned.
+The agent names a pattern and a few params. The jig writes Terraform (`.tf`), CloudFormation
+(`.yaml` or `.json`) or AWS CDK (`.ts`) for it. `"target"` is `aws-terraform` (the default), `aws-cfn`
+or `aws-cdk`; when it is missing, the file extension picks it. The CDK file is one Stack class for
+`lib/<name>-stack.ts`, written for aws-cdk-lib 2 (version 2.200.0 or newer). It is not compiled by
+Jigstore, so run `cdk synth` on it. The local checks look at structure; CI also runs `terraform validate`
+and `cfn-lint` on every example.
 
 | pattern | what it makes | cost |
 |---|---|---|
@@ -237,6 +240,10 @@ missing, the file extension picks it. A CDK target is planned.
 | `static-site` | private bucket behind CloudFront, HTTPS certificate, DNS records, security headers | low |
 | `sqs-with-dlq` | encrypted queue, a dead letter queue and TLS-only policies | free |
 | `dynamodb-table` | on-demand table, encryption, point-in-time recovery, deletion protection | low |
+| `sns-sqs-fanout` | encrypted topic that sends to 1 to 10 encrypted queues, each with a dead letter queue | free |
+| `lambda-http-api` | HTTP API in front of one Lambda function. The function role can only write its own log streams. IAM sign-in is the default | low |
+| `budget-alarm` | monthly cost budget that emails you at 80 percent of spend and 100 percent of forecast | free |
+| `github-oidc-deploy-role` | role that one GitHub repository and branch can assume, with only the actions and resources you list | free |
 
 **Secure defaults, listed.** Each file starts with a header that says which defaults the pattern
 set: encryption on (SSE-S3, SQS-managed or an AWS-managed key), public access blocked, TLS-only

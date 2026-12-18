@@ -8,10 +8,16 @@ All notable changes are listed here. The format follows
 
 ### Added
 
-- **blueprint jig** (`jigstore blueprint`): a pattern name and a few params in, Terraform (`.tf`) or
-  CloudFormation (`.yaml`, `.json`) out. Patterns: `private-bucket`, `static-site`, `sqs-with-dlq`,
-  `dynamodb-table`. Secure defaults are listed in a header on every file, with a spec hash and a cost
-  flag. `{}` as the spec lists the patterns. A CDK target comes later.
+- **blueprint jig** (`jigstore blueprint`): a pattern name and a few params in, Terraform (`.tf`),
+  CloudFormation (`.yaml`, `.json`) or AWS CDK (`.ts`) out. Patterns: `private-bucket`, `static-site`,
+  `sqs-with-dlq`, `dynamodb-table`, `sns-sqs-fanout`, `lambda-http-api`, `budget-alarm` and
+  `github-oidc-deploy-role`. Secure defaults are listed in a header on every file, with a spec hash and a
+  cost flag. `{}` as the spec lists the patterns.
+- blueprint CDK output (`"target":"aws-cdk"`, `-o lib/orders-stack.ts`): one Stack class for aws-cdk-lib 2,
+  version 2.200.0 or newer. Security settings are written out in the file. The text is not compiled by
+  jigstore: run `tsc` or `cdk synth` before you deploy.
+- `github-oidc-deploy-role` needs `repo`, `branch`, a list of `actions` and a list of `resources`. It
+  trusts one repository and branch only and refuses `*` as an action or a resource.
 - Registry: `Jig` has four optional fields for jigs whose text output is code: `file_first` (write a file
   instead of replying with the text), `format_for`, `brief` and `listing`. Other jigs are unchanged.
 - The MCP reply for a code jig is the file path plus three lines (what, cost, what to review).

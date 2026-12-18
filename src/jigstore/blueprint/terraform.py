@@ -19,6 +19,12 @@ TYPES = {
     "oac": "aws_cloudfront_origin_access_control",
     "cf_function": "aws_cloudfront_function",
     "distribution": "aws_cloudfront_distribution",
+    "topic": "aws_sns_topic",
+    "log_group": "aws_cloudwatch_log_group",
+    "iam_role": "aws_iam_role",
+    "lambda": "aws_lambda_function",
+    "oidc_provider": "aws_iam_openid_connect_provider",
+    "http_api": "aws_apigatewayv2_api",
 }
 ATTRS = {
     ("kms_key", "arn"): "arn",
@@ -35,8 +41,17 @@ ATTRS = {
     ("distribution", "id"): "id",
     ("distribution", "domain"): "domain_name",
     ("distribution", "arn"): "arn",
+    ("topic", "arn"): "arn",
+    ("topic", "id"): "id",
+    ("log_group", "arn"): "arn",
+    ("iam_role", "arn"): "arn",
+    ("iam_role", "id"): "name",
+    ("lambda", "arn"): "arn",
+    ("oidc_provider", "arn"): "arn",
+    ("http_api", "execution_arn"): "execution_arn",
 }
 ACCOUNT = "data.aws_caller_identity.current.account_id"
+REGION = "data.aws_region.current.id"  # the region name; `id` works in provider 5 and 6, `name` is deprecated in 6
 CLOUDFRONT_ZONE = "Z2FDTNDATAQYW2"  # the fixed hosted zone ID of every CloudFront alias target
 CACHING_OPTIMIZED = "658327ea-f89d-4fab-a63d-7e88639e58f6"  # the AWS managed CachingOptimized policy
 IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -56,6 +71,7 @@ class Ctx:
     def __init__(self, by_name):
         self.by_name = by_name
         self.uses_account = False
+        self.uses_region = False
 
     def ref(self, r: Ref) -> str:
         res = self.by_name[r.res]
@@ -68,13 +84,19 @@ class Ctx:
         except KeyError:
             raise SpecError(f"internal: no Terraform attribute for {res.kind}.{r.attr}") from None
 
+    def pseudo(self, p: Pseudo) -> str:
+        if p.what == "region":
+            self.uses_region = True
+            return REGION
+        self.uses_account = True
+        return ACCOUNT
+
     def part(self, p) -> str:
         """One piece of a template string, without the quotes."""
         if isinstance(p, str):
             return q(p)[1:-1]
         if isinstance(p, Pseudo):
-            self.uses_account = True
-            return "${" + ACCOUNT + "}"
+            return "${" + self.pseudo(p) + "}"
         if isinstance(p, Ref):
             return "${" + self.ref(p) + "}"
         raise SpecError("internal: bad template part")
@@ -96,8 +118,7 @@ def val(v, cx: Ctx, ind: int = 0) -> str:
     if isinstance(v, Ref):
         return cx.ref(v)
     if isinstance(v, Pseudo):
-        cx.uses_account = True
-        return ACCOUNT
+        return cx.pseudo(v)
     if isinstance(v, Join):
         return '"' + "".join(cx.part(p) for p in v.parts) + '"'
     if isinstance(v, (list, tuple)):
@@ -298,7 +319,74 @@ def _emit(r: Resource, by_name) -> list:
             .a("type", p["rtype"])
             .b(alias)
         ]
+    if k == "topic":
+        return [resource("aws_sns_topic", n).a("name", p["name"]).a("kms_master_key_id", p["kms"])]
+    if k == "topic_policy":
+        return [resource("aws_sns_topic_policy", n).a("arn", p["topic"]).a("policy", _policy(p["statements"]))]
+    if k == "subscription":
+        sub = resource("aws_sns_topic_subscription", n).a("topic_arn", p["topic"]).a("protocol", "sqs")
+        return [sub.a("endpoint", p["queue"]).a("raw_message_delivery", False)]
+    if k == "log_group":
+        return [resource("aws_cloudwatch_log_group", n).a("name", p["name"]).a("retention_in_days", p["days"])]
+    if k == "iam_role":
+        role = resource("aws_iam_role", n).a("name", p["name"]).a("max_session_duration", 3600)
+        role.a("assume_role_policy", _policy(p["trust"]))
+        pol = resource("aws_iam_role_policy", n).a("name", p["policy_name"]).a("role", Ref(n, "id"))
+        return [role, pol.a("policy", _policy(p["statements"]))]
+    if k == "oidc_provider":
+        b = resource("aws_iam_openid_connect_provider", n).a("url", "https://" + p["host"])
+        return [b.a("client_id_list", ["sts.amazonaws.com"]).a("thumbprint_list", [p["thumbprint"]])]
+    if k == "lambda":
+        return _lambda(r)
+    if k == "http_api":
+        return _http_api(r)
+    if k == "budget":
+        b = resource("aws_budgets_budget", n).a("name", p["name"]).a("budget_type", "COST")
+        b.a("limit_amount", str(p["limit"])).a("limit_unit", "USD").a("time_unit", "MONTHLY")
+        for kind, pct in (("ACTUAL", 80), ("FORECASTED", 100)):
+            note = Blk("notification").a("comparison_operator", "GREATER_THAN").a("threshold", pct)
+            note.a("threshold_type", "PERCENTAGE").a("notification_type", kind)
+            b.b(note.a("subscriber_email_addresses", [p["email"]]))
+        return [b]
     raise SpecError(f"internal: no Terraform emitter for {k}")
+
+
+def _lambda(r: Resource) -> list:
+    p, n = r.props, r.name
+    code = p["code"]
+    b = resource("aws_lambda_function", n).a("function_name", p["name"]).a("role", p["role"])
+    b.a("runtime", p["runtime"]).a("handler", p["handler"]).a("memory_size", p["memory"]).a("timeout", p["timeout"])
+    out = []
+    if "stub" in code:
+        fname, text = code["stub"]
+        arc = Blk("data", q("archive_file"), q(n)).a("type", "zip")
+        arc.a("output_path", Raw('"${path.module}/' + p["name"] + '-stub.zip"'))
+        arc.b(Blk("source").a("filename", fname).a("content", ("heredoc", text)))
+        out.append(arc)
+        b.a("filename", Raw(f"data.archive_file.{n}.output_path"))
+        b.a("source_code_hash", Raw(f"data.archive_file.{n}.output_base64sha256"))
+    else:
+        b.a("s3_bucket", code["bucket"]).a("s3_key", code["key"])
+    b.a("depends_on", Raw(f"[aws_cloudwatch_log_group.{p['log_group']}]"))
+    return out + [b]
+
+
+def _http_api(r: Resource) -> list:
+    p, n = r.props, r.name
+    api = resource("aws_apigatewayv2_api", n).a("name", p["name"]).a("protocol_type", "HTTP")
+    api_id = Raw(f"aws_apigatewayv2_api.{n}.id")
+    integ = resource("aws_apigatewayv2_integration", n).a("api_id", api_id).a("integration_type", "AWS_PROXY")
+    integ.a("integration_uri", p["lambda"]).a("payload_format_version", "2.0")
+    route = resource("aws_apigatewayv2_route", n).a("api_id", api_id).a("route_key", "$default")
+    route.a("target", Raw(f'"integrations/${{aws_apigatewayv2_integration.{n}.id}}"'))
+    route.a("authorization_type", p["auth"])
+    stage = resource("aws_apigatewayv2_stage", n).a("api_id", api_id).a("name", "$default").a("auto_deploy", True)
+    stage.b(Blk("default_route_settings").a("throttling_burst_limit", p["burst"]).a("throttling_rate_limit", p["rate"]))
+    stage.b(Blk("access_log_settings").a("destination_arn", p["access_log"]).a("format", p["access_format"]))
+    perm = resource("aws_lambda_permission", n).a("statement_id", "AllowHttpApiInvoke")
+    perm.a("action", "lambda:InvokeFunction").a("function_name", p["lambda"]).a("principal", "apigateway.amazonaws.com")
+    perm.a("source_arn", Join((Ref(n, "execution_arn"), "/*")))
+    return [api, integ, route, stage, perm]
 
 
 def _certificate(r: Resource) -> list:
@@ -363,10 +451,15 @@ def emit_terraform(plan, header: str) -> str:
         blocks.extend(_emit(r, by_name))
     body = "\n".join(b.text(cx) for b in blocks)
     head = Blk("terraform").a("required_version", ">= 1.5")
-    head.b(Blk("required_providers").a("aws", {"source": "hashicorp/aws", "version": ">= 5.0, < 7.0"}))
+    providers = Blk("required_providers").a("aws", {"source": "hashicorp/aws", "version": ">= 5.0, < 7.0"})
+    if any(r.kind == "lambda" and "stub" in r.props["code"] for r in plan.resources):
+        providers.a("archive", {"source": "hashicorp/archive", "version": ">= 2.4, < 3.0"})
+    head.b(providers)
     parts = [head.text(cx)]
     if plan.us_east_1:
         parts.append(Blk("provider", q("aws")).a("alias", "us_east_1").a("region", "us-east-1").text(cx))
     if cx.uses_account:
         parts.append(Blk("data", q("aws_caller_identity"), q("current")).text(cx))
+    if cx.uses_region:
+        parts.append(Blk("data", q("aws_region"), q("current")).text(cx))
     return header + "\n" + "\n".join(parts) + "\n" + body
