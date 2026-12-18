@@ -8,7 +8,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
-from jigstore import registry
+from jigstore import __version__, registry
 from jigstore.blueprint import check
 from jigstore.blueprint.patterns import PATTERNS
 from jigstore.blueprint.render import build, normalize, render_blueprint
@@ -92,7 +92,8 @@ class Contract(unittest.TestCase):
         for name, spec in CASES.items():
             for fmt, target in (("tf", "aws-terraform"), ("yaml", "aws-cfn")):
                 path = GOLDEN / f"{name}.{fmt}"
-                text = out({**spec, "target": target}, fmt)
+                # the version is masked so a release bump does not break the golden files
+                text = out({**spec, "target": target}, fmt).replace(f"blueprint {__version__}", "blueprint VERSION")
                 if update:
                     path.write_text(text, encoding="utf-8", newline="\n")
                 with self.subTest(path.name):
