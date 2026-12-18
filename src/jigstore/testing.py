@@ -118,7 +118,8 @@ def check_jig(jig: Jig, fuzz: int = 300, seed: int = 1234) -> None:
     _require(len(docs) < USAGE_LIMIT, f"USAGE.md is {len(docs)} characters; keep it under {USAGE_LIMIT}")
     with _NoNetwork():
         for fmt in jig.formats:
-            a, b = jig.render(jig.example, fmt, None), jig.render(jig.example, fmt, None)
+            ex = jig.example_by_format.get(fmt, jig.example)
+            a, b = jig.render(ex, fmt, None), jig.render(ex, fmt, None)
             _require(isinstance(a, str) and a, f"{fmt}: render must return non-empty text")
             _require(a == b, f"{fmt}: the same spec gave different output")
             if fmt == "svg":

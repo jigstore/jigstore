@@ -404,3 +404,91 @@ def _call(code: str, start: int) -> str:
         depth += {"(": 1, ")": -1}.get(code[i], 0)
         i += 1
     return code[start : i - 1]
+
+
+# ---------------------------------------------------------------- Bicep, azurerm and google
+
+_BICEP_RES = re.compile(r"^resource (\w+) '([^']+)' = \{\n(.*?)^\}\n", re.S | re.M)
+_BICEP_TYPES = frozenset(
+    """Microsoft.Storage/storageAccounts@2023-05-01 Microsoft.Storage/storageAccounts/blobServices@2023-05-01
+    Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01
+    Microsoft.Storage/storageAccounts/managementPolicies@2023-05-01
+    Microsoft.ServiceBus/namespaces@2024-01-01 Microsoft.ServiceBus/namespaces/queues@2024-01-01""".split()
+)
+
+
+def check_bicep(text: str) -> None:
+    """Balanced brackets and quotes, known resource types, parents that exist, and the security settings."""
+    code = "\n".join(ln for ln in text.split("\n") if not ln.lstrip().startswith("//"))
+    stack, in_str = [], False
+    pairs = {")": "(", "]": "[", "}": "{"}
+    for c in code:
+        if in_str:
+            if c == "'":
+                in_str = False
+            elif c == "\n":
+                raise AssertionError("string runs past the end of the line")
+        elif c == "'":
+            in_str = True
+        elif c in "([{":
+            stack.append(c)
+        elif c in ")]}":
+            _need(stack and stack.pop() == pairs[c], f"unbalanced {c}")
+    _need(not in_str and not stack, "unclosed string or bracket")
+    found = _BICEP_RES.findall(code)
+    syms = [s for s, _, _ in found]
+    _need(found and len(syms) == len(set(syms)), "no resources or duplicate symbol")
+    for sym, rtype, body in found:
+        _need(rtype in _BICEP_TYPES, f"{sym}: unknown type {rtype}")
+        for parent in re.findall(r"^  parent: (\w+)$", body, re.M):
+            _need(parent in syms, f"{sym}: parent {parent} is missing")
+        if rtype.startswith("Microsoft.Storage/storageAccounts@"):
+            for line in (
+                "supportsHttpsTrafficOnly: true",
+                "minimumTlsVersion: 'TLS1_2'",
+                "allowBlobPublicAccess: false",
+                "allowSharedKeyAccess: false",
+            ):
+                _need(line in body, f"{sym}: missing {line}")
+        if rtype.endswith("/containers@2023-05-01"):
+            _need("publicAccess: 'None'" in body, f"{sym}: container is not private")
+        if rtype.startswith("Microsoft.ServiceBus/namespaces@"):
+            _need("minimumTlsVersion: '1.2'" in body and "disableLocalAuth: true" in body, f"{sym}: namespace is loose")
+        if rtype.endswith("/queues@2024-01-01"):
+            _need("deadLetteringOnMessageExpiration: true" in body, f"{sym}: no dead lettering")
+
+
+_CLOUD_REF = re.compile(r"(?<![\w.])((?:azurerm|google)_[a-z0-9_]+)\.([a-z][a-z0-9_]*)\.([a-z_]+)")
+
+
+def check_cloud_hcl(text: str) -> None:
+    """The azurerm and google equivalent of check_hcl."""
+    check_hcl(text)  # brackets, strings, duplicate addresses
+    code = strip_hcl(text)
+    declared = set(_DECL.findall(code))
+    for rtype, name, _ in _CLOUD_REF.findall(code):
+        _need((rtype, name) in declared, f"reference to missing {rtype}.{name}")
+    need = {
+        "azurerm_storage_account": (
+            r"https_traffic_only_enabled\s*=\s*true",
+            r'min_tls_version\s*=\s*"TLS1_2"',
+            r"allow_nested_items_to_be_public\s*=\s*false",
+            r"shared_access_key_enabled\s*=\s*false",
+        ),
+        "azurerm_storage_container": (r'container_access_type\s*=\s*"private"',),
+        "azurerm_servicebus_namespace": (r'minimum_tls_version\s*=\s*"1.2"', r"local_auth_enabled\s*=\s*false"),
+        "azurerm_servicebus_queue": (r"dead_lettering_on_message_expiration\s*=\s*true",),
+        "google_storage_bucket": (
+            r"uniform_bucket_level_access\s*=\s*true",
+            r'public_access_prevention\s*=\s*"enforced"',
+        ),
+        "google_pubsub_subscription": (),
+    }
+    for rtype, name in declared:
+        for rx in need.get(rtype, ()):
+            _need(re.search(rx, _block(code, rtype, name)), f"{rtype}.{name}: missing {rx}")
+    for rtype, name in declared:
+        if rtype == "azurerm_storage_account":
+            _need(("azurerm_storage_container", name) in declared, f"{name}: no container")
+        if rtype == "google_pubsub_subscription" and not name.endswith("dlq_sub"):
+            _need("dead_letter_policy" in _block(code, rtype, name), f"{name}: no dead letter policy")
