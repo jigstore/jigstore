@@ -6,6 +6,18 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **blueprint jig** (`jigstore blueprint`): a pattern name and a few params in, Terraform (`.tf`) or
+  CloudFormation (`.yaml`, `.json`) out. Patterns: `private-bucket`, `static-site`, `sqs-with-dlq`,
+  `dynamodb-table`. Secure defaults are listed in a header on every file, with a spec hash and a cost
+  flag. `{}` as the spec lists the patterns. A CDK target comes later.
+- Registry: `Jig` has four optional fields for jigs whose text output is code: `file_first` (write a file
+  instead of replying with the text), `format_for`, `brief` and `listing`. Other jigs are unchanged.
+- The MCP reply for a code jig is the file path plus three lines (what, cost, what to review).
+- The agent prompt and skill mention blueprint. The tool description is a little shorter, so the schema
+  stays under its 150 token budget.
+
 ## [0.5.0] - 2026-12-14
 
 ### Added

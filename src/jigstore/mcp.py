@@ -30,8 +30,8 @@ def tool_schema(names, extra_props=None, description=None):
         "name": "jig",
         "description": description
         or (
-            "Make a chart, table, QR code or other file from a short JSON spec instead of writing it. "
-            "Returns a file path, or text (such as a Markdown table). "
+            "Make a chart, table, QR code, diagram or IaC file from a short JSON spec instead of writing it. "
+            "Returns a file path or text. "
             'Example: {"jig":"chart","spec":{"data":{"A":1,"B":2}}}. '
             "Bad specs return the full format."
         ),
@@ -103,13 +103,19 @@ def call_jig(args: dict, ctx: dict | None = None) -> list:
         if isinstance(spec, str):
             spec = json.loads(spec)
         out = args.get("out")
-        if not out and jig.inline:
+        note = jig.listing(spec) if jig.listing and not out else None
+        if note:
+            content = [{"type": "text", "text": note}]
+        elif not out and jig.inline:
             content = [{"type": "text", "text": jig.render(spec, jig.inline, base)}]
         else:
             path = _out_path(out or jig.default_name(spec), base)
             os.makedirs(os.path.dirname(path), exist_ok=True)
             jig.save(spec, path, base)
-            content = [{"type": "text", "text": path}]
+            text = path
+            if jig.brief:
+                text += "\n" + jig.brief(spec, os.path.splitext(path)[1].lstrip(".").lower() or jig.default)
+            content = [{"type": "text", "text": text}]
         if args.get("view"):
             content += preview(jig, spec, base)
         return content
@@ -130,6 +136,7 @@ WHEN = {
     "table": "rows of data with totals or money and percent formats; Markdown comes back inline",
     "qr": "a link, text or Wi-Fi login as a scannable QR code",
     "timeline": "tasks with dates: a project plan, Gantt chart or roadmap",
+    "blueprint": "Terraform or CloudFormation for a bucket, static site, queue or table; spec {} lists patterns",
     "diagram": "a flowchart, pipeline or architecture diagram from nodes and edges; .drawio output is editable",
 }
 

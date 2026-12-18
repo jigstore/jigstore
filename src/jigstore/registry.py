@@ -47,6 +47,11 @@ class Jig:
     usage: str | None = None  # USAGE.md text; read from the jig's package when None
     package: str | None = None  # where USAGE.md lives, e.g. "jigstore.chart"
     builtin: bool = field(default=False, compare=False)
+    # For jigs whose text output is code: write it to a file, not into the reply.
+    file_first: bool = False  # the MCP server writes a file even for a text default
+    format_for: Callable[..., str] | None = None  # spec -> the format to use when none is given
+    brief: Callable[..., str] | None = None  # (spec, fmt) -> a few lines to return after the path
+    listing: Callable[..., str | None] | None = None  # spec -> help text to return instead of rendering
 
     @property
     def outputs(self) -> tuple[str, ...]:
@@ -61,7 +66,7 @@ class Jig:
     @property
     def inline(self) -> str | None:
         """Default format when it is text: the MCP server returns it in the reply, not as a file."""
-        return self.default if self.default in self.text_formats else None
+        return self.default if self.default in self.text_formats and not self.file_first else None
 
     def docs(self) -> str:
         if self.usage is not None:
@@ -98,7 +103,8 @@ class Jig:
     def default_name(self, spec) -> str:
         """A stable file name for a spec, e.g. chart-1a2b3c4d5e.svg."""
         body = spec if isinstance(spec, str) else json.dumps(spec, sort_keys=True, default=str)
-        return f"{self.name}-{hashlib.sha256(body.encode()).hexdigest()[:10]}.{self.default}"
+        ext = self.format_for(spec) if self.format_for else self.default
+        return f"{self.name}-{hashlib.sha256(body.encode()).hexdigest()[:10]}.{ext}"
 
 
 def _chart_render(spec, fmt="svg", base_dir=None):
@@ -131,6 +137,30 @@ def _table_render(spec, fmt="md", base_dir=None):
     from .table.render import render_table
 
     return render_table(spec, fmt, base_dir)
+
+
+def _blueprint_render(spec, fmt="tf", base_dir=None):
+    from .blueprint.render import render_blueprint
+
+    return render_blueprint(spec, fmt, base_dir)
+
+
+def _blueprint_format_for(spec):
+    from .blueprint.render import format_for
+
+    return format_for(spec)
+
+
+def _blueprint_brief(spec, fmt):
+    from .blueprint.render import brief
+
+    return brief(spec, fmt)
+
+
+def _blueprint_listing(spec):
+    from .blueprint.render import list_if_empty
+
+    return list_if_empty(spec)
 
 
 BUILTIN: tuple[Jig, ...] = (
@@ -183,6 +213,20 @@ BUILTIN: tuple[Jig, ...] = (
         example={"edges": ["Start -> Check -> Done", ["Check", "Fix", "no"]]},
         package="jigstore.diagram",
         builtin=True,
+    ),
+    Jig(
+        name="blueprint",
+        summary="a pattern and a few params -> Terraform or CloudFormation: private bucket, static site, queue, table",
+        render=_blueprint_render,
+        formats=("tf", "yaml", "json"),
+        default="tf",
+        example={"pattern": "sqs-with-dlq", "name": "orders"},
+        package="jigstore.blueprint",
+        builtin=True,
+        file_first=True,
+        format_for=_blueprint_format_for,
+        brief=_blueprint_brief,
+        listing=_blueprint_listing,
     ),
 )
 
