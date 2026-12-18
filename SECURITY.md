@@ -9,6 +9,7 @@ Security fixes go into the latest release only.
 Please do not open a public issue. Report it privately through
 [GitHub's private vulnerability reporting](https://github.com/jigstore/jigstore/security/advisories/new).
 Include the spec or input that triggers the problem and what you observed.
+This form is the only reporting channel. It reaches the maintainers privately and keeps the details out of public view.
 
 You can expect an acknowledgement within 5 working days and a fix or a plan within 30 days.
 
@@ -33,7 +34,13 @@ and `tests/test_fuzz.py`:
 - **No file or network access** in the renderer. Only the CLI and MCP server write files,
   and the MCP server keeps writes inside `JIGSTORE_OUT_DIR` when it is set.
 
-In scope for reports: anything that breaks one of the guarantees above.
+In scope for reports:
+
+- Anything that breaks one of the guarantees above.
+- Blueprint (beta): a wrong or unsafe default in generated Terraform, CloudFormation, CDK or Bicep, for example a bucket that is public by default, a wildcard permission, or a setting that quietly turns off encryption or TLS.
+- Blueprint (beta): a spec that injects text into the generated file, such as a name or param that ends a string or adds a resource.
+
+Blueprint output is a starting point and is not a security review of your account. Reviewing it before you deploy is still your job. A report that the output does not fit your setup belongs in a [beta feedback issue](https://github.com/jigstore/jigstore/issues/new?template=beta_feedback.yml), not here.
 
 ## How the project protects itself
 

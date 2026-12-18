@@ -1,0 +1,66 @@
+name: "Beta feedback: blueprint"
+description: Tell us what happened when you ran the blueprint jig (beta).
+labels: [beta-feedback]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The blueprint jig is in beta. It writes a starting point, and nothing it writes has been deployed by us. CI runs terraform validate, cfn-lint, az bicep build and a Node syntax check on the output. Thanks for trying it. Please do not paste secrets, account IDs or real resource names.
+  - type: input
+    id: pattern
+    attributes:
+      label: Pattern or resources
+      description: The pattern name, or the kinds in your resources list.
+      placeholder: private-bucket
+    validations:
+      required: true
+  - type: input
+    id: target
+    attributes:
+      label: Target and format
+      placeholder: aws-terraform, tf
+    validations:
+      required: true
+  - type: textarea
+    id: ran
+    attributes:
+      label: What you ran
+      description: The exact spec or command.
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: Paste the error, the plan output or the line of the file that looks wrong.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: input
+    id: tool
+    attributes:
+      label: Validated with which tool and version
+      description: For example terraform 1.9.8, cfn-lint 1.x, az bicep 0.30, cdk 2.x, or "not validated".
+    validations:
+      required: true
+  - type: dropdown
+    id: cost
+    attributes:
+      label: Did the cost line miss something that cost you money?
+      options:
+        - "No"
+        - "Yes"
+        - Not deployed
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: jigstore version
+      placeholder: 0.6.0b1
