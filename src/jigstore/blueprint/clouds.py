@@ -62,7 +62,13 @@ SCOPES = {
         "",
         (
             P("project", "str", required=True, regex=PROJECT_RE, hint="a project ID such as my-project-123"),
-            P("location", "str", None, regex=r"[A-Za-z][A-Za-z0-9-]{1,29}", hint="a bucket location such as EU"),
+            P(
+                "location",
+                "str",
+                None,
+                regex=r"[A-Za-z][A-Za-z0-9-]{1,29}",
+                hint="a location such as EU, required with a bucket",
+            ),
         ),
         None,
     ),

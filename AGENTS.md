@@ -41,6 +41,9 @@ Run all three before you finish. There is no build step.
 | `src/jigstore/blueprint/clouds.py` | resources mode: the `bucket` and `queue` kinds, the AWS mapping onto the patterns, and the Azure and GCP model and emitters (Bicep, azurerm, google). `check_cloud` fails closed if a security default is loosened |
 | `tests/golden/blueprint/` | one rendered file per pattern case and format. Refresh with `JIGSTORE_UPDATE_GOLDEN=1`, then read the diff |
 | `examples/diagrams.json` | diagram examples (flowchart, architecture, pipeline) |
+| `src/jigstore/ics/` | the ics jig: events in, `.ics` out, or contacts in, `.vcf` (vCard 3.0) out. Time zones come from the system tz database (`tzdata` on Windows) |
+| `src/jigstore/card/render.py` | the card jig: a title and fields in, social card, certificate or report cover SVG out. Text wraps and shrinks to fit |
+| `src/jigstore/barcode/` | the barcode jig: `encode.py` has Code 128, EAN-13 and UPC-A, `render.py` draws SVG with quiet zones. The decode tests need zxing-cpp and run in the `qr-decode` CI job |
 | `src/jigstore/registry.py` | the jig registry: a `Jig` record per jig (`BUILTIN`), plugins from the `jigstore.jigs` entry point, `jigs()`, `get()`. The CLI, MCP server and hosted service read it |
 | `src/jigstore/testing.py` | `check_jig()`, the contract test every jig passes (formats, determinism, fuzz, token budget, no network) |
 | `src/jigstore/cli.py` | `jigstore list / docs / mcp`, plus one subcommand per registered jig |

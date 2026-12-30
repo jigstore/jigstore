@@ -19,6 +19,9 @@ Use these CLI tools instead of generating the output yourself. They are cheaper 
 - QR codes: `jigstore qr '{"url":"https://..."}' -o qr.png` (or `"text"`, or `"wifi":{"ssid":..,"password":..}`).
 - Flowcharts and architecture diagrams: `jigstore diagram '{"edges":["A -> B -> C",["B","D","no"]]}' -o flow.png`
   (layout is automatic; `-o flow.drawio` for an editable draw.io file).
+- Calendar files: `jigstore ics '{"events":[{"title":"Kickoff","start":"2026-03-02T10:00","minutes":60,"tz":"Europe/Berlin"}]}' -o e.ics` (`{"contacts":[..]}` with `.vcf`).
+- Cards: `jigstore card '{"title":"T","subtitle":".."}' -o c.png` (`kind` certificate or cover).
+- Barcodes: `jigstore barcode '{"type":"ean13","value":"590123412345"}' -o b.png` (`code128`, `upca`).
 - Infrastructure code: `jigstore blueprint '{"pattern":"sqs-with-dlq","name":"orders"}' -o a.tf`
   (`.yaml` CloudFormation, `.ts` CDK, `.bicep`; `'{}'` lists patterns; `{"resources":[]}`: Azure, GCP; flag `COST: paid`; review first).
 - On `error:` read the message, fix the spec, retry once.

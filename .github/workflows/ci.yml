@@ -45,6 +45,8 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: pip install .
+      - run: pip install tzdata
+        if: runner.os == 'Windows'
       - run: python -m unittest discover -s tests -v
       - name: CLI smoke test
         shell: bash
@@ -53,7 +55,7 @@ jobs:
           test -s "$RUNNER_TEMP/c.svg"
 
   qr-decode:
-    # Decodes QR codes from every version and level with an independent reader (zxing-cpp).
+    # Decodes QR codes (every version and level) and barcodes with an independent reader (zxing-cpp).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,7 +65,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install . zxing-cpp==3.2.0.post1 numpy==2.5.5
-      - run: python -m unittest tests.test_qr -v
+      - run: python -m unittest tests.test_qr tests.test_barcode -v
 
   iac-validate:
     # Runs the real validators on the blueprint golden files. The unit tests only check structure.

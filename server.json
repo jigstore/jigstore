@@ -7,12 +7,12 @@
     "url": "https://github.com/jigstore/jigstore",
     "source": "github"
   },
-  "version": "0.6.0b1",
+  "version": "0.7.0",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "jigstore",
-      "version": "0.6.0b1",
+      "version": "0.7.0",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"
