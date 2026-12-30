@@ -90,28 +90,41 @@ def clean(v, where: str, limit: int, required: bool = False) -> str | None:
     return out
 
 
+def _pieces(word: str) -> list[str]:
+    """A word as pieces that may break apart: after each hyphen."""
+    return [p for p in re.split(r"(?<=-)", word) if p]
+
+
 def wrap(text: str, size: float, maxw: float, bold: bool, serif: bool) -> list[str]:
-    """Greedy wrap on spaces. A word wider than the box is split by character. No line is wider than maxw."""
+    """Greedy wrap on spaces and after hyphens. A piece wider than the box is split by character."""
     lines: list[str] = []
     cur = ""
     for word in text.split(" "):
-        trial = f"{cur} {word}" if cur else word
-        if width(trial, size, bold, serif) <= maxw:
-            cur = trial
-            continue
-        if cur:
-            lines.append(cur)
-            cur = ""
-        while word and width(word, size, bold, serif) > maxw:
-            k = len(word)
-            while k > 1 and width(word[:k], size, bold, serif) > maxw:
-                k -= 1
-            lines.append(word[:k])
-            word = word[k:]
-        cur = word
+        for idx, piece in enumerate(_pieces(word) or [""]):
+            joiner = " " if idx == 0 and cur else ""
+            trial = f"{cur}{joiner}{piece}"
+            if width(trial, size, bold, serif) <= maxw:
+                cur = trial
+                continue
+            if cur:
+                lines.append(cur)
+                cur = ""
+            while piece and width(piece, size, bold, serif) > maxw:
+                k = len(piece)
+                while k > 1 and width(piece[:k], size, bold, serif) > maxw:
+                    k -= 1
+                lines.append(piece[:k])
+                piece = piece[k:]
+            cur = piece
     if cur:
         lines.append(cur)
     return lines
+
+
+def _splits_word(b: Block, maxw: float) -> bool:
+    """True when a piece of a word is wider than the line, so wrap() would cut it mid-word."""
+    room = maxw - (b.size * 1.1 if b.bullet else 0)
+    return any(width(p, b.size, b.bold, b.serif) > room for w in b.text.split(" ") for p in _pieces(w))
 
 
 # ---------------------------------------------------------------- layout
@@ -151,9 +164,13 @@ def fit_blocks(blocks: list[Block], maxw: float, maxh: float, where: str, W: int
     """Shrink all blocks together (never below their floors) until they fit maxh. Else raise."""
     scale = 1.0
     while True:
-        if _lay(blocks, scale, maxw) <= maxh:
+        fits = _lay(blocks, scale, maxw) <= maxh
+        cutting = any(b.size > b.floor and _splits_word(b, maxw) for b in blocks)
+        if fits and not cutting:
             return
         if all(b.size <= b.floor for b in blocks):
+            if fits:
+                return
             break
         scale *= 0.96
     longest = max(blocks, key=lambda b: len(b.text) * b.size)

@@ -1,6 +1,6 @@
 # blueprint
 
-Beta. Terraform, CloudFormation, CDK or Bicep with secure defaults. A starting point: review before you
+Terraform, CloudFormation, CDK or Bicep with secure defaults. A starting point: review before you
 deploy. AWS partition `aws` only.
 
 `{"pattern":"sqs-with-dlq","name":"orders","target":"aws-cfn","params":{"max_receive":3}}`

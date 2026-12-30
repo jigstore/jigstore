@@ -30,8 +30,8 @@ def tool_schema(names, extra_props=None, description=None):
         "name": "jig",
         "description": description
         or (
-            "Make a chart, table, QR code, diagram or IaC file from a short JSON spec instead of writing it. "
-            "Returns a file path or text. "
+            "Make a chart, table, QR code, diagram, card, barcode, calendar or IaC file from a JSON spec. "
+            "Returns a path or text. "
             'Example: {"jig":"chart","spec":{"data":{"A":1,"B":2}}}. '
             "Bad specs return the full format."
         ),
@@ -137,9 +137,12 @@ WHEN = {
     "qr": "a link, text or Wi-Fi login as a scannable QR code",
     "timeline": "tasks with dates: a project plan, Gantt chart or roadmap",
     "blueprint": (
-        "(beta, review before deploy) Terraform, CloudFormation, CDK, Bicep: AWS patterns, "
-        "or bucket and queue on AWS, Azure, GCP"
+        "Terraform, CloudFormation, CDK, Bicep: AWS patterns, or bucket and queue on AWS, Azure, GCP. "
+        "Review before you deploy"
     ),
+    "ics": "events or contacts as a calendar file (.ics) or vCard (.vcf) people import",
+    "card": "a social card, OG image, certificate or report cover from a title and a few fields",
+    "barcode": 'Code 128, EAN-13 or UPC-A barcode: {"type":"ean13","value":"..."}',
     "diagram": "a flowchart, pipeline or architecture diagram from nodes and edges; .drawio output is editable",
 }
 

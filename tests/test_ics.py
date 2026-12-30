@@ -183,6 +183,21 @@ class Calendar(unittest.TestCase):
         self.assertEqual(prop(span, "DTEND"), ["DTEND;VALUE=DATE:20270102"])
         self.assertNotIn("VTIMEZONE", "".join(one))
 
+    def test_yearly_ordinal_rule_is_pinned_to_the_start_month(self):
+        ev = {
+            "title": "Audit",
+            "start": "2026-10-30T09:00",
+            "minutes": 30,
+            "tz": "Europe/London",
+            "repeat": {"freq": "yearly", "days": ["-1FR"], "count": 3},
+        }
+        lines = unfold(render_ics({"events": [ev]}))
+        self.assertEqual(prop(lines, "RRULE"), ["RRULE:FREQ=YEARLY;COUNT=3;BYDAY=-1FR;BYMONTH=10"])
+
+    def test_contacts_with_an_ics_path_say_what_to_do(self):
+        with self.assertRaisesRegex(SpecError, r"contacts need an output path ending in \.vcf"):
+            render_ics({"contacts": [{"name": "Ana Diaz"}]})
+
     def test_monthly_last_friday_with_one_skipped_date(self):
         ev = {
             "title": "Review",

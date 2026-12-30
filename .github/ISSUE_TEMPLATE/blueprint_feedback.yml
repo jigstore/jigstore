@@ -1,11 +1,11 @@
-name: "Beta feedback: blueprint"
-description: Tell us what happened when you ran the blueprint jig (beta).
-labels: [beta-feedback]
+name: "Feedback: blueprint"
+description: Tell us what happened when you ran the blueprint jig .
+labels: [blueprint-feedback]
 body:
   - type: markdown
     attributes:
       value: |
-        The blueprint jig is in beta. It writes Terraform, CloudFormation, CDK and Bicep with safe settings on and a cost line on every pattern. CI runs terraform validate, cfn-lint, az bicep build and a Node syntax check on every output. The beta is for real-account testing, so tell us how it went. Thanks for trying it. Please do not paste secrets, account IDs or real resource names.
+        The blueprint jig writes Terraform, CloudFormation, CDK and Bicep with safe settings on and a cost line on every pattern. CI runs terraform validate, cfn-lint, az bicep build and a Node syntax check on every output. Real-account results help most, so tell us how it went. Thanks for trying it. Please do not paste secrets, account IDs or real resource names.
   - type: input
     id: pattern
     attributes:
@@ -63,4 +63,4 @@ body:
     id: version
     attributes:
       label: jigstore version
-      placeholder: 0.6.0b1
+      placeholder: 0.7.0

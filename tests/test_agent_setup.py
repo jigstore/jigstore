@@ -25,7 +25,7 @@ class Prompt(unittest.TestCase):
         self.assertEqual(code, 0)
         for j in BUILTIN:
             self.assertIn(f"jigstore {j.name}" if j.name != "chart" else "jigstore chart", out)
-        self.assertLess(len(out) // 4, 400)
+        self.assertLess(len(out) // 4, 500)
 
     def test_docs_file_contains_the_prompt(self):
         _, out, _ = run_cli("prompt")

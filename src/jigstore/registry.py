@@ -142,6 +142,24 @@ def _table_render(spec, fmt="md", base_dir=None):
     return render_table(spec, fmt, base_dir)
 
 
+def _ics_render(spec, fmt="ics", base_dir=None):
+    from .ics.render import render_calendar
+
+    return render_calendar(spec, fmt, base_dir)
+
+
+def _card_render(spec, fmt="svg", base_dir=None):
+    from .card.render import render_card
+
+    return render_card(spec, fmt, base_dir)
+
+
+def _barcode_render(spec, fmt="svg", base_dir=None):
+    from .barcode.render import render_barcode
+
+    return render_barcode(spec, fmt, base_dir)
+
+
 def _blueprint_render(spec, fmt="tf", base_dir=None):
     from .blueprint.render import render_blueprint
 
@@ -237,6 +255,38 @@ BUILTIN: tuple[Jig, ...] = (
         format_for=_blueprint_format_for,
         brief=_blueprint_brief,
         listing=_blueprint_listing,
+    ),
+    Jig(
+        name="ics",
+        summary="events or contacts -> a calendar file (.ics) or vCard (.vcf) that Google, Apple and Outlook import",
+        render=_ics_render,
+        formats=("ics", "vcf"),
+        default="ics",
+        example={"events": [{"title": "Kickoff", "start": "2026-03-02T10:00", "minutes": 60, "tz": "Europe/Berlin"}]},
+        example_by_format={"vcf": {"contacts": [{"name": "Ana Diaz", "phones": ["+1 555 0100"]}]}},
+        package="jigstore.ics",
+        builtin=True,
+        file_first=True,
+    ),
+    Jig(
+        name="card",
+        summary="a title and a few fields -> a social card, OG image, certificate or report cover as SVG or PNG",
+        render=_card_render,
+        formats=("svg",),
+        default="svg",
+        example={"title": "Ship faster", "subtitle": "Notes from the launch", "footer": "jigstore.dev"},
+        package="jigstore.card",
+        builtin=True,
+    ),
+    Jig(
+        name="barcode",
+        summary="a type and a value -> a Code 128, EAN-13 or UPC-A barcode as SVG or PNG, check digit included",
+        render=_barcode_render,
+        formats=("svg",),
+        default="svg",
+        example={"type": "ean13", "value": "590123412345"},
+        package="jigstore.barcode",
+        builtin=True,
     ),
 )
 

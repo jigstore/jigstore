@@ -6,13 +6,38 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-30
+
+Stable release. blueprint is out of beta, and three jigs are new.
+
+### Added
+
+- `ics` jig: calendar files (`.ics`) from events, and contact cards (`.vcf`, vCard 3.0). A duration in minutes is
+  elapsed time, so an 8 hour event across a clock change ends at the right time. Each time zone gets its own
+  definition block, long lines fold at 75 bytes, text is escaped, and every event gets a stable id. Supports all
+  day events, repeats, skipped dates and reminders. Time zone data comes from the system. On Windows, install
+  `tzdata` with `pip install "jigstore[ics]"`.
+- `card` jig: social cards, OG images (1200x630), square, story, X and LinkedIn sizes, A4 certificates and report
+  covers, as SVG or PNG. Long text wraps and shrinks to fit, and text that cannot fit gives an error instead of
+  running off the image.
+- `barcode` jig: Code 128, EAN-13 and UPC-A as SVG or PNG. It adds or checks the check digit, picks the shortest
+  Code 128 encoding and reports characters a code cannot hold. The tables were checked against the GS1 General
+  Specifications, and CI decodes the output with an independent reader (zxing-cpp).
+- `ics` extra: `pip install "jigstore[ics]"` adds `tzdata`.
+
+### Changed
+
+- blueprint is no longer in beta, and the `--pre` install notes are gone. A plain `pip install jigstore` now
+  installs it. Review its output before you deploy. Feedback is still welcome through the feedback form.
+- The `qr-decode` CI job also runs the barcode decode tests, and the Windows test job installs `tzdata`.
+
 ### Checked
 
 - blueprint output was checked with real tools, offline, on 18 December 2026. All 26 CDK examples pass
   `tsc --noEmit` (TypeScript 5.9.3) and synthesize with aws-cdk-lib 2.200.0 and 2.279.0. The AWS and Google Cloud
   Terraform examples pass `plan` with OpenTofu 1.13.12 (AWS provider 5.100.0 and 6.75.0, Google provider 6.50.0).
   The Azure Terraform examples pass `validate` only. The Bicep examples build with Bicep CLI 0.50.24. No output
-  changed. Nothing has been deployed, so blueprint stays in beta.
+  changed.
 
 ## [0.6.0b1] - 2026-12-18
 

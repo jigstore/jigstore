@@ -91,6 +91,17 @@ class Fit(unittest.TestCase):
         self.assertGreaterEqual(len([i for i in items if i[3] > 40]), 3)  # several title lines
         assert_inside(self, svg)
 
+    def test_long_hyphenated_name_breaks_after_hyphen_not_mid_word(self):
+        name = "Alexandria Featherstonehaugh-Cholmondeley-Bartholomew III"
+        svg = render_card({"kind": "certificate", "name": name, "course": "Safety", "date": "2026-01-01"})
+        _, _, items = texts(svg)
+        words = set(name.replace("-", "- ").split())
+        for it in items:
+            for w in (it[0] or "").replace("-", "- ").split():
+                if w[:4] in ("Alex", "Feat", "Chol", "Bart", "III"):
+                    self.assertIn(w, words)  # no word cut in the middle
+        assert_inside(self, svg)
+
     def test_130_character_title_in_every_preset(self):
         title = " ".join(
             ["Distributed"] * 4 + ["systems", "fail", "in", "boring", "ways", "and", "we", "can", "plan", "for", "that"]

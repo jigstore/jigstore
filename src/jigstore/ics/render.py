@@ -213,6 +213,8 @@ def _repeat(r, start, zone, allday):
                 raise SpecError('"days" are like "MO" or "-1FR" (a number such as -1 or 2 only with monthly or yearly)')
             norm.append(d.upper().lstrip("+"))
         parts.append("BYDAY=" + ",".join(norm))
+        if freq == "yearly" and any(x[0] in "+-123456789" for x in norm):
+            parts.append(f"BYMONTH={start.month}")  # "last Friday" of the start month, not of the year
     ex = []
     if "skip" in r:
         for d in items(r["skip"], "skip"):
@@ -324,6 +326,8 @@ def _dt(name, wall, zone):
 
 def render_ics(spec) -> str:
     s = _load(spec)
+    if "contacts" in s and "events" not in s:
+        raise SpecError("contacts need an output path ending in .vcf (a calendar .ics holds events)")
     check_options(s, CAL_OPTIONS, "ics")
     cal_tz = s.get("tz")
     if cal_tz is not None:
@@ -422,6 +426,8 @@ def _contact(c, i):
 
 def render_vcf(spec) -> str:
     s = _load(spec)
+    if "events" in s and "contacts" not in s:
+        raise SpecError("events need an output path ending in .ics (a .vcf holds contacts)")
     check_options(s, frozenset(("contacts",)), "ics")
     out = []
     for i, c in enumerate(items(s.get("contacts"), "contacts")):

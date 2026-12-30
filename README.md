@@ -10,9 +10,9 @@
 [![ci](https://github.com/jigstore/jigstore/actions/workflows/ci.yml/badge.svg)](https://github.com/jigstore/jigstore/actions/workflows/ci.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/jigstore/jigstore/blob/main/LICENSE)
 
-> **Beta: the blueprint jig is looking for testers.** It writes Terraform, CloudFormation, CDK and Bicep as a starting point, and you should review it before you deploy. Try it with `pip install --pre jigstore`, then tell us what happened in the [beta feedback form](https://github.com/jigstore/jigstore/issues/new?template=beta_feedback.yml) or in [Discussions](https://github.com/jigstore/jigstore/discussions).
+> **New in 0.7.0:** the blueprint jig is out of beta, and three jigs join the catalog: `ics` for calendar and contact files, `card` for social cards and certificates, and `barcode` for Code 128, EAN-13 and UPC-A. Tell us how they work for you in [Discussions](https://github.com/jigstore/jigstore/discussions).
 
-Tools your AI agent calls instead of writing the output. The agent sends a short JSON spec and gets back a finished chart, table, QR code, timeline or diagram as SVG or PNG. The same spec gives the same file every time, and a render takes under 1 ms. On diagrams the spec used 89 to 92% fewer tokens than hand-written SVG.
+Tools your AI agent calls instead of writing the output. The agent sends a short JSON spec and gets back a finished chart, table, QR code, timeline, diagram, card, barcode or calendar file as SVG, PNG or a file people can open. The same spec gives the same file every time, and a render takes under 1 ms. On diagrams the spec used 89 to 92% fewer tokens than hand-written SVG.
 
 ```sh
 pip install jigstore
@@ -36,7 +36,10 @@ Each tool is a jig in this catalog.
 | [`qr`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/qr/USAGE.md) | Text, a URL or Wi-Fi details to a scannable QR code, SVG or PNG |
 | [`timeline`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/timeline/USAGE.md) | Tasks with dates to a Gantt chart or roadmap, with groups, progress, milestones and a today marker |
 | [`diagram`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/diagram/USAGE.md) | Nodes and edges to a flowchart or architecture diagram with automatic layout, SVG, PNG or `.drawio` |
-| [`blueprint`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/blueprint/USAGE.md) (beta) | A pattern name and a few params to Terraform, CloudFormation or CDK with secure defaults: private bucket, static site, queues, DynamoDB table, SNS fan-out, Lambda API, budget alarm, GitHub deploy role, VPC, PostgreSQL, Fargate service, CloudTrail. A bucket and queue list also writes Bicep or Terraform for Azure and Google Cloud |
+| [`blueprint`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/blueprint/USAGE.md) | A pattern name and a few params to Terraform, CloudFormation or CDK with secure defaults: private bucket, static site, queues, DynamoDB table, SNS fan-out, Lambda API, budget alarm, GitHub deploy role, VPC, PostgreSQL, Fargate service, CloudTrail. A bucket and queue list also writes Bicep or Terraform for Azure and Google Cloud |
+| [`ics`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/ics/USAGE.md) | Events with a time zone, repeats and reminders to a `.ics` calendar file, or contacts to a `.vcf` vCard file. Calendar apps import both |
+| [`card`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/card/USAGE.md) | A title and a few fields to a social card, OG image, certificate or report cover, SVG or PNG. Long text wraps and shrinks to fit, or you get a clear error |
+| [`barcode`](https://github.com/jigstore/jigstore/blob/main/src/jigstore/barcode/USAGE.md) | Code 128, EAN-13 and UPC-A barcodes with the check digit worked out and quiet zones kept, SVG or PNG. A character the code cannot hold gives an error, not a bad barcode |
 
 ### Where it fits
 
@@ -52,6 +55,9 @@ time, with no browser and no install beyond `pip`.
 | `qr` | A Wi-Fi code for an office poster. A check-in code in an event invite. A link code printed in a PDF report |
 | `diagram` | A flowchart in a Slack reply. A pipeline diagram in an emailed report. An architecture diagram in a README that CI rebuilds. `.drawio` when a person wants to polish it in draw.io |
 | `blueprint` | A private bucket or queue as a `.tf` file in a pull request. The same pattern as a CloudFormation `.yaml` or a CDK `.ts` for a team that uses those. All written by CI from one spec, with a cost note at the top. A private VPC, a PostgreSQL database, a Fargate service or an audit trail as the same file, and anything that costs money says `COST: paid` first. One bucket and queue list as Bicep for an Azure team, as Terraform for a Google Cloud team, or as AWS code, from the same spec |
+| `ics` | A meeting invite attached to a Slack message or email that opens in Google, Apple and Outlook calendars with the right end times across clock changes. A contact card for a new partner |
+| `card` | A link preview image for a blog post. A course certificate as a PDF-ready SVG. A report cover. The same card as SVG in the pull request and PNG in the post |
+| `barcode` | A product label or shipping sticker. A Code 128, EAN-13 or UPC-A barcode with the check digit worked out, as SVG or PNG |
 
 > **Hosted API: coming soon.** The package on this page is fully featured and free to use
 > locally. Free keys for the hosted version are coming soon. See [jigstore.dev](https://jigstore.dev).
@@ -221,11 +227,11 @@ finished image the agent can send or save, the same from the same spec, with no 
 `-o diagram.drawio` writes the same layout as a draw.io file, so a person can take it from
 there. Labels are written as plain text in that file, never as HTML.
 
-## Blueprint jig (beta)
+## Blueprint jig
 
-Beta: blueprint writes Terraform, CloudFormation, CDK and Bicep with safe settings on, and every pattern shows a cost line. CI checks each output with Terraform validate, CloudFormation lint, Bicep build and a Node syntax check. The beta is for real-account testing. Run it on a pattern you use and tell us how it goes. The output is a starting point, so review it before you deploy. It ships in the pre-release 0.6.0b1: `pip install --pre jigstore`, or `uvx --prerelease allow jigstore mcp` for the MCP server.
+Blueprint writes Terraform, CloudFormation, CDK and Bicep with safe settings on, and every pattern shows a cost line. CI checks each output with Terraform validate, CloudFormation lint, Bicep build and a Node syntax check, and the CDK and Terraform examples were also checked offline with `tsc`, `cdk synth` and `tofu plan` (see the changelog). The output is a starting point, so review it before you deploy. Run it on a pattern you use and tell us how it goes.
 
-What CI checks on every output: `terraform validate`, `cfn-lint`, `az bicep build` and a Node syntax check. Real-account results are what the beta is for, so tell us what you saw with the [beta feedback form](https://github.com/jigstore/jigstore/issues/new?template=beta_feedback.yml). To ask for a new pattern, use the [pattern request form](https://github.com/jigstore/jigstore/issues/new?template=pattern_request.yml).
+What CI checks on every output: `terraform validate`, `cfn-lint`, `az bicep build` and a Node syntax check. Real-account results help most, so tell us what you saw with the [feedback form](https://github.com/jigstore/jigstore/issues/new?template=blueprint_feedback.yml). To ask for a new pattern, use the [pattern request form](https://github.com/jigstore/jigstore/issues/new?template=pattern_request.yml).
 
 ```sh
 jigstore blueprint '{}'                     # lists the patterns and their required params
@@ -369,7 +375,7 @@ spec format (about 250 tokens each). Nothing is loaded into context until it's u
 The server exposes one `jig` tool for every jig, so its schema stays about 145 tokens
 per turn however many jigs exist. The full spec format of a jig is returned only when a
 call fails, so it costs nothing while the model gets specs right. Arguments: `jig`
-(`chart`, `table`, `qr`, `timeline`, `diagram` or `blueprint`), `spec`, `out` (a file path whose extension picks the format), and
+(`chart`, `table`, `qr`, `timeline`, `diagram`, `blueprint`, `ics`, `card` or `barcode`), `spec`, `out` (a file path whose extension picks the format), and
 `view: true` to also get a PNG back so the model can check the result. A table with no
 `out` comes back as Markdown text. Blueprint code always goes to a file, and `{}` as the spec lists its patterns. When `JIGSTORE_OUT_DIR` is set, files are read and
 written only inside it.
@@ -383,7 +389,7 @@ Give your agent this one sentence:
 
 > Run `uvx jigstore prompt` and add its output to your instructions.
 
-`jigstore prompt` prints the prompt (about 270 tokens) for the version you have installed,
+`jigstore prompt` prints the prompt (about 490 tokens) for the version you have installed,
 so the spec formats always match. Agents that support Agent Skills can load it only when
 someone asks for a chart, table or diagram:
 
