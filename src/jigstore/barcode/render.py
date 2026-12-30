@@ -14,7 +14,7 @@ from .encode import code128, digits_with_check, ean13, upca
 OPTIONS = frozenset("type value module height color bg text font".split())
 TYPES = ("code128", "ean13", "upca")
 # Quiet zones in modules, from the GS1 General Specifications: Table 5-11 (EAN-13 11 left and 7
-# right, UPC-A 9 and 9) and section 5.3 (Code 128, 10 and 10).
+# right, UPC-A 9 and 9) and section 5.4.4.2 (GS1-128, which is Code 128: 10 and 10).
 QUIET = {"code128": (10, 10), "ean13": (11, 7), "upca": (9, 9)}
 MAX_TEXT = 60  # characters of readable text kept under a Code 128 symbol
 
